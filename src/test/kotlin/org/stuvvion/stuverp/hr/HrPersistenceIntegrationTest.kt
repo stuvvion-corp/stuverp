@@ -32,6 +32,8 @@ import java.time.LocalTime
 import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.payroll.*
 import org.stuvvion.stuverp.core.service.hr.payroll.*
+import org.stuvvion.stuverp.core.model.hr.offboarding.*
+import org.stuvvion.stuverp.core.service.hr.offboarding.*
 import org.stuvvion.stuverp.core.service.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.attendance.DayStatus
 import org.stuvvion.stuverp.core.model.hr.attendance.PunchType
@@ -452,5 +454,67 @@ class HrPersistenceIntegrationTest {
         assertEquals(BigDecimal("1146.85"), slip.line.net)
         assertTrue(payRepo.approvedLines(UUID.randomUUID(), e.id).isEmpty())
         assertTrue(payRepo.runs(UUID.randomUUID(), period.year).isEmpty())
+    }
+
+    @Test
+    fun `desvinculacion en PostgreSQL - proceso, checklist, liquidacion y cierre`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("OFF"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "AU", "Auxiliar", null, null, null, null, 2, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("0926687856"), LocalDate.of(2021, 2, 1), p.id, null, BigDecimal("800"), null))
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        fileAdapter.setUser(tenant, e.id, UUID.randomUUID())
+        val principal = FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER"))
+        val acc = HrAccessService(principal, grants, audit, uow)
+        val leaveRepo = R2dbcHrLeaveAdapter(db)
+        val attRepo = R2dbcHrAttendanceAdapter(db)
+        val payRepo = R2dbcHrPayrollAdapter(db)
+        val leaveSvc = LeaveService(acc, fileAdapter, leaveRepo, attRepo, R2dbcEmployeeDocumentAdapter(db), audit, uow)
+        leaveSvc.addPolicy(VacationPolicyCommand(LocalDate.of(2000, 1, 1), 15, 5, 1, 15, null))
+        val paySvc = PayrollService(acc, fileAdapter, payRepo, leaveRepo, audit, uow)
+        mapOf(PayrollParam.SBU to "470", PayrollParam.MONTH_DAYS to "30", PayrollParam.MONTHLY_HOURS to "240",
+            PayrollParam.IESS_PERSONAL_RATE to "0.0945", PayrollParam.IESS_EMPLOYER_RATE to "0.1115", PayrollParam.SUPPLEMENTARY_SURCHARGE to "0.5",
+            PayrollParam.EXTRAORDINARY_SURCHARGE to "1", PayrollParam.THIRTEENTH_DIVISOR to "12", PayrollParam.FOURTEENTH_DIVISOR to "12",
+            PayrollParam.RESERVE_FUND_RATE to "0.0833", PayrollParam.RESERVE_FUND_MIN_MONTHS to "12", PayrollParam.VACATION_PROVISION_DIVISOR to "24",
+            PayrollParam.THIRTEENTH_CYCLE_START_MONTH to "12", PayrollParam.FOURTEENTH_CYCLE_START_MONTH to "8",
+        ).forEach { (k, v) -> paySvc.addParameter(k, LocalDate.of(2000, 1, 1), BigDecimal(v), null) }
+        val today = LocalDate.now(java.time.ZoneId.of("America/Guayaquil"))
+        paySvc.setTaxTable(today.year, listOf(TaxBracketCommand(BigDecimal.ZERO, null, BigDecimal.ZERO, BigDecimal.ZERO)))
+
+        val offRepo = R2dbcHrOffboardingAdapter(db)
+        val svc = OffboardingService(acc, fileAdapter, offRepo, payRepo, leaveRepo, leaveSvc, attRepo, audit, uow)
+        val type = svc.createType(SeparationTypeCommand("DESAHUCIO", "Desahucio", false, true, BigDecimal("0.25"), false, null, null, null, null, false, "ref"))
+        val t2 = svc.updateType(type.id, 0, SeparationTypeCommand("DESAHUCIO", "Desahucio (CT)", false, true, BigDecimal("0.25"), false, null, null, null, null, false, "ref"), true)
+        assertEquals(1, t2.version)
+        val s = svc.requestFor(e.id, type.id, today.minusDays(15), today, null)
+        assertNotNull(offRepo.findOpen(tenant, e.id))
+        val ap = svc.approve(s.id, 0, "OK") // OWNER exento de segregación
+        assertEquals(4, svc.tasks(s.id).size)
+        val adj = svc.addAdjustment(s.id, AdjustmentKind.EARNING, BigDecimal("50"), "Bono pactado")
+        svc.addAdjustment(s.id, AdjustmentKind.DEDUCTION, BigDecimal("20"), "Uniforme")
+        svc.removeAdjustment(s.id, adj.id)
+        val st = svc.calculateSettlement(s.id)
+        val loaded = offRepo.settlement(tenant, s.id)!!
+        assertEquals(st.net, loaded.net)
+        assertEquals(st.entries, loaded.entries)
+        assertEquals("0.25", loaded.inputs["type.severanceRatePerYear"])
+        assertTrue(loaded.entries.any { it.code == "SEVERANCE_BONUS" } && loaded.entries.any { it.code == "ADJUSTMENT" && it.kind == AdjustmentKind.DEDUCTION })
+        val st2 = svc.calculateSettlement(s.id) // recálculo reemplaza
+        assertEquals(1, st2.version)
+        svc.approveSettlement(s.id, st2.version)
+        assertEquals(SettlementStatus.APPROVED, offRepo.settlement(tenant, s.id)!!.status)
+        svc.tasks(s.id).forEach { svc.completeTask(s.id, it.id, it.version, "ok") }
+        assertTrue(offRepo.tasks(tenant, s.id).all { it.done && it.doneBy != null })
+        val closed = svc.close(s.id, ap.version)
+        assertEquals(SeparationStatus.CLOSED, offRepo.find(tenant, s.id)!!.status)
+        assertEquals(closed.version, offRepo.find(tenant, s.id)!!.version)
+        assertEquals(EmployeeStatus.TERMINATED, fileAdapter.find(tenant, e.id)!!.status)
+        assertNull(fileAdapter.userOf(tenant, e.id))
+        assertNull(fileAdapter.currentAssignment(tenant, e.id))
+        assertEquals(1, offRepo.closedBetween(tenant, today.minusDays(1), today).size)
+        assertEquals(1, svc.turnover(today.year).last().separations)
+        assertNull(offRepo.find(UUID.randomUUID(), s.id))
+        assertNull(offRepo.settlement(UUID.randomUUID(), s.id))
     }
 }

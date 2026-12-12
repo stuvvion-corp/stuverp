@@ -11,6 +11,7 @@ import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.model.hr.attendance.*
 import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.payroll.*
+import org.stuvvion.stuverp.core.model.hr.offboarding.*
 import org.stuvvion.stuverp.core.port.output.hr.*
 import java.time.Instant
 import java.util.UUID
@@ -355,4 +356,50 @@ class InMemoryPayroll : HrPayrollRepositoryPort {
     override suspend fun lines(tenantId: UUID, runId: UUID) = lines.filter { it.tenantId == tenantId && it.runId == runId }
     override suspend fun approvedLines(tenantId: UUID, employeeId: UUID) = lines.filter { it.tenantId == tenantId && it.employeeId == employeeId }
         .mapNotNull { l -> runs[l.runId]?.takeIf { it.status == RunStatus.APPROVED }?.let { it to l } }.sortedByDescending { it.first.period }
+}
+
+class InMemoryOffboarding : HrOffboardingRepositoryPort {
+    val types = linkedMapOf<UUID, SeparationType>()
+    val separations = linkedMapOf<UUID, Separation>()
+    val tasks = linkedMapOf<UUID, SeparationTask>()
+    val adjustments = linkedMapOf<UUID, SeparationAdjustment>()
+    val settlements = linkedMapOf<UUID, Settlement>()
+
+    override suspend fun findType(tenantId: UUID, id: UUID) = types[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun listTypes(tenantId: UUID, includeInactive: Boolean) = types.values.filter { it.tenantId == tenantId && (includeInactive || it.active) }
+    override suspend fun typeCodeExists(tenantId: UUID, code: String, excludeId: UUID?) = types.values.any { it.tenantId == tenantId && it.code == code && it.id != excludeId }
+    override suspend fun insertType(t: SeparationType) { types[t.id] = t }
+    override suspend fun updateType(t: SeparationType, expectedVersion: Long): SeparationType? {
+        findType(t.tenantId, t.id)?.takeIf { it.version == expectedVersion } ?: return null
+        return t.copy(version = expectedVersion + 1).also { types[it.id] = it }
+    }
+    override suspend fun find(tenantId: UUID, id: UUID) = separations[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun findOpen(tenantId: UUID, employeeId: UUID) = separations.values.firstOrNull {
+        it.tenantId == tenantId && it.employeeId == employeeId && it.status in setOf(SeparationStatus.REQUESTED, SeparationStatus.APPROVED) }
+    override suspend fun insert(s: Separation) { separations[s.id] = s }
+    override suspend fun update(s: Separation, expectedVersion: Long): Separation? {
+        find(s.tenantId, s.id)?.takeIf { it.version == expectedVersion } ?: return null
+        return s.copy(version = expectedVersion + 1).also { separations[it.id] = it }
+    }
+    override suspend fun list(tenantId: UUID, status: SeparationStatus?) = separations.values.filter { it.tenantId == tenantId && (status == null || it.status == status) }
+    override suspend fun byEmployee(tenantId: UUID, employeeId: UUID) = separations.values.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun closedBetween(tenantId: UUID, from: java.time.LocalDate, to: java.time.LocalDate) = separations.values.filter {
+        it.tenantId == tenantId && it.status == SeparationStatus.CLOSED && !it.lastWorkingDay.isBefore(from) && !it.lastWorkingDay.isAfter(to) }
+    override suspend fun tasks(tenantId: UUID, separationId: UUID) = tasks.values.filter { it.tenantId == tenantId && it.separationId == separationId }
+    override suspend fun insertTask(t: SeparationTask) { tasks[t.id] = t }
+    override suspend fun updateTask(t: SeparationTask, expectedVersion: Long): SeparationTask? {
+        tasks[t.id]?.takeIf { it.tenantId == t.tenantId && it.version == expectedVersion } ?: return null
+        return t.copy(version = expectedVersion + 1).also { tasks[it.id] = it }
+    }
+    override suspend fun adjustments(tenantId: UUID, separationId: UUID) = adjustments.values.filter { it.tenantId == tenantId && it.separationId == separationId }
+    override suspend fun insertAdjustment(a: SeparationAdjustment) { adjustments[a.id] = a }
+    override suspend fun deleteAdjustment(tenantId: UUID, separationId: UUID, id: UUID) =
+        adjustments[id]?.takeIf { it.tenantId == tenantId && it.separationId == separationId }?.also { adjustments.remove(id) }
+    override suspend fun settlement(tenantId: UUID, separationId: UUID) = settlements[separationId]?.takeIf { it.tenantId == tenantId }
+    override suspend fun saveSettlement(s: Settlement, expectedVersion: Long?): Boolean {
+        val cur = settlements[s.separationId]
+        if (expectedVersion == null && cur != null) return false
+        if (expectedVersion != null && cur?.version != expectedVersion) return false
+        settlements[s.separationId] = s.copy(version = (expectedVersion ?: -1) + 1); return true
+    }
 }

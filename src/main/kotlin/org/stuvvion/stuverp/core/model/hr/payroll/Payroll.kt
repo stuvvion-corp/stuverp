@@ -6,7 +6,8 @@ import java.time.LocalDate
 import java.util.UUID
 
 /** Parámetros legales que el tenant carga con su vigencia. Ninguno tiene valor por defecto en código. */
-enum class PayrollParam(val description: String) {
+/** [requiredForPayroll] false: solo se exige al liquidar (desvinculación). */
+enum class PayrollParam(val description: String, val requiredForPayroll: Boolean = true) {
     SBU("Salario básico unificado mensual"),
     MONTH_DAYS("Días del mes comercial para prorrateo"),
     MONTHLY_HOURS("Horas mensuales para valor hora"),
@@ -19,6 +20,8 @@ enum class PayrollParam(val description: String) {
     RESERVE_FUND_RATE("Fondos de reserva (fracción de la remuneración)"),
     RESERVE_FUND_MIN_MONTHS("Meses de servicio para fondos de reserva"),
     VACATION_PROVISION_DIVISOR("Divisor de provisión de vacaciones"),
+    THIRTEENTH_CYCLE_START_MONTH("Mes (1-12) en que inicia el período de cálculo del décimo tercero", false),
+    FOURTEENTH_CYCLE_START_MONTH("Mes (1-12) en que inicia el período de cálculo del décimo cuarto (según régimen regional)", false),
 }
 
 data class PayrollParameter(

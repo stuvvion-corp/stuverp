@@ -212,7 +212,7 @@ class PayrollService(
                 BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null, 0, ts).also { repo.insertRun(it) }
             val paramSnapshot = params.entries.associate { it.key.name to it.value.stripTrailingZeros().toPlainString() }
             val lines = payable(actor, period).map { emp ->
-                val (unpaidDays, unpaidHours) = unpaid(actor, emp.id, period, params.getValue(PayrollParam.MONTH_DAYS))
+                val (unpaidDays, unpaidHours) = UnpaidLeave.inPeriod(leaves, actor.tenantId, emp.id, period, params.getValue(PayrollParam.MONTH_DAYS))
                 val c = PayrollEngine.calculate(PayrollInput(period, emp.baseSalary!!, emp.hireDate, unpaidDays, unpaidHours,
                     items[emp.id].orEmpty(), settings[emp.id], params, brackets))
                 PayrollLine(UUID.randomUUID(), actor.tenantId, run.id, emp.id, c.daysPaid, c.gross, c.deductions, c.net, c.employerCost,
@@ -283,23 +283,6 @@ class PayrollService(
         }
     }
 
-    /** Días y horas de licencias/permisos aprobados no remunerados dentro del período. */
-    private suspend fun unpaid(actor: HrActor, employeeId: UUID, period: YearMonth, monthDays: BigDecimal): Pair<BigDecimal, BigDecimal> {
-        val start = period.atDay(1); val end = period.atEndOfMonth()
-        var days = BigDecimal.ZERO; var hours = BigDecimal.ZERO
-        val typeCache = mutableMapOf<UUID, Boolean>()
-        leaves.requestsByEmployee(actor.tenantId, employeeId, start, end).filter { it.status == LeaveStatus.APPROVED }.forEach { r ->
-            val type = leaves.findType(actor.tenantId, r.leaveTypeId)
-            val paid = typeCache.getOrPut(r.leaveTypeId) { type?.paid ?: true }
-            if (paid) return@forEach
-            if (r.unit == LeaveUnit.HOURS) { hours += r.quantity; return@forEach }
-            val overlap = ChronoUnit.DAYS.between(maxOf(r.startDate, start), minOf(r.endDate, end)) + 1
-            val total = ChronoUnit.DAYS.between(r.startDate, r.endDate) + 1
-            days += if (type?.countMode == CountMode.WORKING) r.quantity * BigDecimal(overlap) / BigDecimal(total) else BigDecimal(overlap)
-        }
-        return days.setScale(2, RoundingMode.HALF_UP).min(monthDays) to hours.setScale(2, RoundingMode.HALF_UP)
-    }
-
     private suspend fun ensureOpen(actor: HrActor, period: YearMonth) {
         if (repo.findRunByPeriod(actor.tenantId, period.atDay(1))?.status == RunStatus.APPROVED)
             throw HrConflictException("El rol de $period está aprobado; no admite cambios")
@@ -337,5 +320,24 @@ class PayrollService(
             return all.filter { !it.effectiveFrom.isAfter(at) }.groupBy { it.key }
                 .mapValues { (_, v) -> v.maxBy { it.effectiveFrom }.value }
         }
+    }
+}
+
+/** Días y horas de licencias/permisos aprobados no remunerados dentro de un período (nómina y liquidación). */
+object UnpaidLeave {
+    suspend fun inPeriod(leaves: HrLeaveRepositoryPort, tenantId: UUID, employeeId: UUID, period: YearMonth, monthDays: BigDecimal,
+                         until: LocalDate = period.atEndOfMonth()): Pair<BigDecimal, BigDecimal> {
+        val start = period.atDay(1); val end = minOf(until, period.atEndOfMonth())
+        var days = BigDecimal.ZERO; var hours = BigDecimal.ZERO
+        leaves.requestsByEmployee(tenantId, employeeId, start, end).filter { it.status == LeaveStatus.APPROVED }.forEach { r ->
+            val type = leaves.findType(tenantId, r.leaveTypeId)
+            if (type?.paid ?: true) return@forEach
+            if (r.unit == LeaveUnit.HOURS) { if (!r.startDate.isAfter(end)) hours += r.quantity; return@forEach }
+            val overlap = ChronoUnit.DAYS.between(maxOf(r.startDate, start), minOf(r.endDate, end)) + 1
+            if (overlap <= 0) return@forEach
+            val total = ChronoUnit.DAYS.between(r.startDate, r.endDate) + 1
+            days += if (type?.countMode == CountMode.WORKING) r.quantity * BigDecimal(overlap) / BigDecimal(total) else BigDecimal(overlap)
+        }
+        return days.setScale(2, RoundingMode.HALF_UP).min(monthDays) to hours.setScale(2, RoundingMode.HALF_UP)
     }
 }
