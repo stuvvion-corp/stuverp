@@ -48,7 +48,7 @@ object PayrollEngine {
     private val ZERO = BigDecimal.ZERO.setScale(2)
     private val TWELVE = BigDecimal(12)
 
-    fun missingParams(params: Map<PayrollParam, BigDecimal>) = PayrollParam.entries.filter { it !in params }
+    fun missingParams(params: Map<PayrollParam, BigDecimal>) = PayrollParam.entries.filter { it.requiredForPayroll && it !in params }
 
     fun calculate(i: PayrollInput): PayrollCalc {
         val missing = missingParams(i.params)

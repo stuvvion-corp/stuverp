@@ -157,18 +157,21 @@ class LeaveService(
         return computeBalance(actor, self(actor), today())
     }
 
-    private suspend fun computeBalance(actor: HrActor, emp: EmployeeRecord, asOf: LocalDate): VacationBalance {
-        val policies = repo.policies(actor.tenantId).sortedBy { it.effectiveFrom }
+    /** Saldo sin control de permisos: solo para uso interno de otros procesos (p. ej. liquidación), que ya validan su acceso. */
+    suspend fun balanceFor(tenantId: UUID, emp: EmployeeRecord, asOf: LocalDate): VacationBalance {
+        val policies = repo.policies(tenantId).sortedBy { it.effectiveFrom }
         if (policies.isEmpty()) throw HrConflictException("Configure la política de vacaciones antes de consultar saldos")
         val years = VacationAccrual.completedYears(emp.hireDate, asOf)
         val earned = VacationAccrual.earned(emp.hireDate, asOf, policies)
-        val adj = repo.adjustments(actor.tenantId, emp.id).fold(BigDecimal.ZERO) { s, a -> s + a.days }
-        val taken = repo.vacationDays(actor.tenantId, emp.id, LeaveStatus.APPROVED)
-        val pending = repo.vacationDays(actor.tenantId, emp.id, LeaveStatus.PENDING)
+        val adj = repo.adjustments(tenantId, emp.id).fold(BigDecimal.ZERO) { s, a -> s + a.days }
+        val taken = repo.vacationDays(tenantId, emp.id, LeaveStatus.APPROVED)
+        val pending = repo.vacationDays(tenantId, emp.id, LeaveStatus.PENDING)
         val next = emp.hireDate.plusYears(years + 1L)
         return VacationBalance(emp.id, asOf, years, BigDecimal(earned).setScale(2), adj.setScale(2), taken.setScale(2), pending.setScale(2),
             (BigDecimal(earned) + adj - taken - pending).setScale(2), next, VacationAccrual.policyAt(policies, next)?.daysForServiceYear(years + 1))
     }
+
+    private suspend fun computeBalance(actor: HrActor, emp: EmployeeRecord, asOf: LocalDate) = balanceFor(actor.tenantId, emp, asOf)
 
     // ---------------- Solicitudes ----------------
 

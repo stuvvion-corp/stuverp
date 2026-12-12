@@ -527,3 +527,103 @@ CREATE TABLE IF NOT EXISTS hr_payroll_lines (
     CONSTRAINT ux_hr_payroll_line UNIQUE (run_id, employee_id)
 );
 CREATE INDEX IF NOT EXISTS ix_hr_payroll_lines_emp ON hr_payroll_lines (tenant_id, employee_id);
+
+-- =====================================================================
+-- Incremento 9: desvinculación y liquidación
+-- =====================================================================
+
+-- Tipos de salida por tenant con sus reglas de liquidación (datos; la referencia legal se registra con el tipo).
+CREATE TABLE IF NOT EXISTS hr_separation_types (
+    id                        UUID          PRIMARY KEY,
+    tenant_id                 UUID          NOT NULL,
+    code                      VARCHAR(30)   NOT NULL,
+    name                      VARCHAR(150)  NOT NULL,
+    self_service              BOOLEAN       NOT NULL DEFAULT FALSE,
+    pays_unused_vacation      BOOLEAN       NOT NULL DEFAULT TRUE,
+    severance_rate_per_year   NUMERIC(7,6),
+    indemnity_enabled         BOOLEAN       NOT NULL DEFAULT FALSE,
+    indemnity_years_threshold INTEGER,
+    indemnity_min_months      NUMERIC(6,2),
+    indemnity_months_per_year NUMERIC(6,2),
+    indemnity_max_months      NUMERIC(6,2),
+    round_up_partial_years    BOOLEAN       NOT NULL DEFAULT FALSE,
+    legal_reference           VARCHAR(200),
+    active                    BOOLEAN       NOT NULL DEFAULT TRUE,
+    version                   BIGINT        NOT NULL DEFAULT 0,
+    created_at                TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at                TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_sep_types UNIQUE (tenant_id, code),
+    CONSTRAINT ck_hr_sep_indemnity CHECK (NOT indemnity_enabled OR (indemnity_years_threshold IS NOT NULL AND indemnity_min_months IS NOT NULL
+        AND indemnity_months_per_year IS NOT NULL AND indemnity_max_months IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS hr_separations (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    employee_id       UUID          NOT NULL REFERENCES employees(id),
+    type_id           UUID          NOT NULL REFERENCES hr_separation_types(id),
+    status            VARCHAR(10)   NOT NULL,
+    notice_date       DATE          NOT NULL,
+    last_working_day  DATE          NOT NULL,
+    reason            TEXT,
+    requested_by      UUID          NOT NULL,
+    decided_by        UUID,
+    decided_at        TIMESTAMPTZ,
+    decision_comment  TEXT,
+    closed_by         UUID,
+    closed_at         TIMESTAMPTZ,
+    version           BIGINT        NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_sep_status CHECK (status IN ('REQUESTED','APPROVED','REJECTED','CANCELLED','CLOSED')),
+    CONSTRAINT ck_hr_sep_dates CHECK (last_working_day >= notice_date)
+);
+-- Un solo proceso abierto por colaborador.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_sep_open ON hr_separations (employee_id) WHERE status IN ('REQUESTED','APPROVED');
+CREATE INDEX IF NOT EXISTS ix_hr_sep_tenant ON hr_separations (tenant_id, status, last_working_day);
+
+CREATE TABLE IF NOT EXISTS hr_separation_tasks (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    separation_id  UUID          NOT NULL REFERENCES hr_separations(id),
+    kind           VARCHAR(20)   NOT NULL,
+    description    VARCHAR(300)  NOT NULL,
+    done           BOOLEAN       NOT NULL DEFAULT FALSE,
+    notes          TEXT,
+    done_by        UUID,
+    done_at        TIMESTAMPTZ,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_sep_tasks ON hr_separation_tasks (tenant_id, separation_id);
+
+-- Ajustes manuales de la liquidación (p. ej. saldo de préstamo, bono pactado), con descripción y autor.
+CREATE TABLE IF NOT EXISTS hr_separation_adjustments (
+    id             UUID           PRIMARY KEY,
+    tenant_id      UUID           NOT NULL,
+    separation_id  UUID           NOT NULL REFERENCES hr_separations(id),
+    kind           VARCHAR(10)    NOT NULL,
+    amount         NUMERIC(12,2)  NOT NULL,
+    description    VARCHAR(300)   NOT NULL,
+    created_by     UUID           NOT NULL,
+    created_at     TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_sep_adj CHECK (kind IN ('EARNING','DEDUCTION') AND amount > 0)
+);
+
+-- Liquidación calculada: conceptos y datos de entrada en jsonb para reproducirla y auditarla.
+CREATE TABLE IF NOT EXISTS hr_settlements (
+    id               UUID           PRIMARY KEY,
+    tenant_id        UUID           NOT NULL,
+    separation_id    UUID           NOT NULL UNIQUE REFERENCES hr_separations(id),
+    status           VARCHAR(10)    NOT NULL,
+    total_earnings   NUMERIC(12,2)  NOT NULL,
+    total_deductions NUMERIC(12,2)  NOT NULL,
+    net              NUMERIC(12,2)  NOT NULL,
+    detail           JSONB          NOT NULL,
+    calculated_by    UUID           NOT NULL,
+    calculated_at    TIMESTAMPTZ    NOT NULL,
+    approved_by      UUID,
+    approved_at      TIMESTAMPTZ,
+    version          BIGINT         NOT NULL DEFAULT 0,
+    CONSTRAINT ck_hr_settlement CHECK (status IN ('CALCULATED','APPROVED'))
+);

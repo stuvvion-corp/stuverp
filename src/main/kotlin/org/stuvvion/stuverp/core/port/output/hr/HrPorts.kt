@@ -25,6 +25,7 @@ import org.stuvvion.stuverp.core.model.hr.employee.EmployeeFilter
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord
 import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.payroll.*
+import org.stuvvion.stuverp.core.model.hr.offboarding.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -239,4 +240,32 @@ interface HrPayrollRepositoryPort {
     suspend fun lines(tenantId: UUID, runId: UUID): List<PayrollLine>
     /** Líneas del colaborador en roles aprobados, más reciente primero. */
     suspend fun approvedLines(tenantId: UUID, employeeId: UUID): List<Pair<PayrollRun, PayrollLine>>
+}
+
+interface HrOffboardingRepositoryPort {
+    suspend fun findType(tenantId: UUID, id: UUID): SeparationType?
+    suspend fun listTypes(tenantId: UUID, includeInactive: Boolean): List<SeparationType>
+    suspend fun typeCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertType(t: SeparationType)
+    suspend fun updateType(t: SeparationType, expectedVersion: Long): SeparationType?
+
+    suspend fun find(tenantId: UUID, id: UUID): Separation?
+    suspend fun findOpen(tenantId: UUID, employeeId: UUID): Separation?
+    suspend fun insert(s: Separation)
+    suspend fun update(s: Separation, expectedVersion: Long): Separation?
+    suspend fun list(tenantId: UUID, status: SeparationStatus?): List<Separation>
+    suspend fun byEmployee(tenantId: UUID, employeeId: UUID): List<Separation>
+    suspend fun closedBetween(tenantId: UUID, from: LocalDate, to: LocalDate): List<Separation>
+
+    suspend fun tasks(tenantId: UUID, separationId: UUID): List<SeparationTask>
+    suspend fun insertTask(t: SeparationTask)
+    suspend fun updateTask(t: SeparationTask, expectedVersion: Long): SeparationTask?
+
+    suspend fun adjustments(tenantId: UUID, separationId: UUID): List<SeparationAdjustment>
+    suspend fun insertAdjustment(a: SeparationAdjustment)
+    suspend fun deleteAdjustment(tenantId: UUID, separationId: UUID, id: UUID): SeparationAdjustment?
+
+    suspend fun settlement(tenantId: UUID, separationId: UUID): Settlement?
+    /** Inserta (expectedVersion null) o reemplaza con bloqueo optimista; false en conflicto. */
+    suspend fun saveSettlement(s: Settlement, expectedVersion: Long?): Boolean
 }
