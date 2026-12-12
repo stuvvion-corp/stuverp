@@ -56,3 +56,32 @@ data class StatusRequest(val version: Long, val status: EmployeeStatus)
 data class EmergencyContactRequest(val fullName: String, val relationship: String, val phone: String, val email: String? = null, val primary: Boolean = false) {
     fun toCommand() = EmergencyContactCommand(fullName, relationship, phone, email, primary)
 }
+
+data class EducationRequest(
+    val level: org.stuvvion.stuverp.core.model.hr.employee.EducationLevel,
+    val institution: String,
+    val title: String,
+    val field: String? = null,
+    val startDate: LocalDate? = null,
+    val endDate: LocalDate? = null,
+    val completed: Boolean = false,
+    val registrationNumber: String? = null,
+) {
+    fun toCommand() = org.stuvvion.stuverp.core.service.hr.employee.EducationCommand(level, institution, title, field, startDate, endDate, completed, registrationNumber)
+}
+
+data class CertificationRequest(val name: String, val issuer: String, val credentialId: String? = null, val issuedOn: LocalDate, val expiresOn: LocalDate? = null) {
+    fun toCommand() = org.stuvvion.stuverp.core.service.hr.employee.CertificationCommand(name, issuer, credentialId, issuedOn, expiresOn)
+}
+
+data class BankAccountRequest(
+    val bankName: String,
+    val accountType: org.stuvvion.stuverp.core.model.hr.employee.BankAccountType,
+    val accountNumber: String,
+    val holderName: String,
+) {
+    fun toCommand() = org.stuvvion.stuverp.core.service.hr.employee.BankAccountCommand(bankName, accountType, accountNumber, holderName)
+
+    /** Nunca imprimir el número en logs. */
+    override fun toString() = "BankAccountRequest(bankName=$bankName, accountType=$accountType, accountNumber=****, holderName=$holderName)"
+}

@@ -7,6 +7,9 @@ import org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant
 import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
+import org.stuvvion.stuverp.core.model.hr.employee.BankAccount
+import org.stuvvion.stuverp.core.model.hr.employee.Certification
+import org.stuvvion.stuverp.core.model.hr.employee.Education
 import org.stuvvion.stuverp.core.model.hr.employee.EmergencyContact
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeAssignment
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeFilter
@@ -88,4 +91,27 @@ interface EmployeeFileRepositoryPort {
     suspend fun contacts(tenantId: UUID, employeeId: UUID): List<EmergencyContact>
     suspend fun insertContact(contact: EmergencyContact)
     suspend fun deleteContact(tenantId: UUID, employeeId: UUID, contactId: UUID): EmergencyContact?
+}
+
+interface EmployeeProfileRepositoryPort {
+    suspend fun education(tenantId: UUID, employeeId: UUID): List<Education>
+    suspend fun insertEducation(e: Education)
+    suspend fun deleteEducation(tenantId: UUID, employeeId: UUID, id: UUID): Education?
+
+    suspend fun certifications(tenantId: UUID, employeeId: UUID): List<Certification>
+    /** Certificaciones que vencen hasta [until] (incluidas las ya vencidas), de colaboradores no desvinculados. */
+    suspend fun certificationsExpiringBy(tenantId: UUID, until: LocalDate): List<Certification>
+    suspend fun insertCertification(c: Certification)
+    suspend fun deleteCertification(tenantId: UUID, employeeId: UUID, id: UUID): Certification?
+
+    suspend fun bankAccounts(tenantId: UUID, employeeId: UUID): List<BankAccount>
+    suspend fun activeBankAccount(tenantId: UUID, employeeId: UUID): BankAccount?
+    suspend fun insertBankAccount(a: BankAccount)
+    suspend fun deactivateBankAccount(tenantId: UUID, id: UUID, at: Instant)
+}
+
+/** Cifrado de campos sensibles con autenticación (AEAD). [context] se liga al texto cifrado: no se puede mover a otro registro. */
+interface FieldCipherPort {
+    fun encrypt(plain: String, context: String): String
+    fun decrypt(cipherText: String, context: String): String
 }
