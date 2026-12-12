@@ -23,6 +23,8 @@ import org.stuvvion.stuverp.core.model.hr.employee.EmergencyContact
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeAssignment
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeFilter
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord
+import org.stuvvion.stuverp.core.model.hr.leave.*
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -182,4 +184,30 @@ interface HrAttendanceRepositoryPort {
     /** false si ya existía (idempotencia por external_id). */
     suspend fun insertPunch(p: Punch): Boolean
     suspend fun voidPunch(tenantId: UUID, id: UUID, reason: String): Boolean
+}
+
+interface HrLeaveRepositoryPort {
+    suspend fun findType(tenantId: UUID, id: UUID): LeaveType?
+    suspend fun listTypes(tenantId: UUID, includeInactive: Boolean): List<LeaveType>
+    suspend fun typeCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertType(t: LeaveType)
+    suspend fun updateType(t: LeaveType, expectedVersion: Long): LeaveType?
+
+    suspend fun policies(tenantId: UUID): List<VacationPolicy>
+    suspend fun insertPolicy(p: VacationPolicy)
+
+    suspend fun adjustments(tenantId: UUID, employeeId: UUID): List<LeaveAdjustment>
+    suspend fun insertAdjustment(a: LeaveAdjustment)
+
+    suspend fun findRequest(tenantId: UUID, id: UUID): LeaveRequest?
+    suspend fun insertRequest(r: LeaveRequest)
+    /** Bloqueo optimista; null en conflicto. */
+    suspend fun updateRequest(r: LeaveRequest, expectedVersion: Long): LeaveRequest?
+    suspend fun requestsByEmployee(tenantId: UUID, employeeId: UUID, from: LocalDate?, to: LocalDate?): List<LeaveRequest>
+    /** Solicitudes PENDING/APPROVED del colaborador que se cruzan con el rango (para detectar solapes). */
+    suspend fun activeOverlapping(tenantId: UUID, employeeId: UUID, from: LocalDate, to: LocalDate, excludeId: UUID?): List<LeaveRequest>
+    /** Suma de cantidades que descuentan vacaciones, por estado. */
+    suspend fun vacationDays(tenantId: UUID, employeeId: UUID, status: LeaveStatus): BigDecimal
+    /** PENDING del tenant; si [managerEmployeeId] no es null, solo de sus reportes directos. */
+    suspend fun pendingRequests(tenantId: UUID, managerEmployeeId: UUID?): List<LeaveRequest>
 }

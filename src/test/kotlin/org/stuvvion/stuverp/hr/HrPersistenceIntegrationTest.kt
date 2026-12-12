@@ -29,6 +29,9 @@ import org.stuvvion.stuverp.infrastructure.persistence.adapters.EmployeePersiste
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
+import java.time.LocalTime
+import org.stuvvion.stuverp.core.model.hr.leave.*
+import org.stuvvion.stuverp.core.service.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.attendance.DayStatus
 import org.stuvvion.stuverp.core.model.hr.attendance.PunchType
 import org.stuvvion.stuverp.core.model.hr.attendance.ScheduleDay
@@ -311,7 +314,7 @@ class HrPersistenceIntegrationTest {
         val ownerP = FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER"))
         val att = R2dbcHrAttendanceAdapter(db)
         val svc = AttendanceService(HrAccessService(ownerP, grants, audit, uow),
-            R2dbcEmployeeFileAdapter(db), att, audit, uow)
+            R2dbcEmployeeFileAdapter(db), att, R2dbcHrLeaveAdapter(db), audit, uow)
         val days = (1..5).map { ScheduleDay(java.time.DayOfWeek.of(it),
             java.time.LocalTime.of(8, 0), java.time.LocalTime.of(17, 0), 60) }
         val cmd = ScheduleCommand("OFI", "Oficina", "America/Guayaquil", 5, days)
@@ -354,4 +357,50 @@ class HrPersistenceIntegrationTest {
     }
 
     private fun minutesBetween(a: Instant, b: Instant) = java.time.Duration.between(a, b).toMinutes()
+
+    @Test
+    fun `permisos y vacaciones en PostgreSQL - saldo, aprobacion, solapes y aislamiento`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("LV"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "AS", "Asistente", null, null, null, null, 3, null, null))
+        val today = LocalDate.now(java.time.ZoneId.of("America/Guayaquil"))
+        val hr = employeeService(tenant)
+        val boss = hr.hire(HireCommand(personal("1710034065"), today.minusYears(8), p.id, null, BigDecimal("1200"), null))
+        val e = hr.hire(HireCommand(personal("0926687856"), today.minusYears(6).minusDays(1), p.id, boss.id, BigDecimal("700"), null))
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val bossUser = UUID.randomUUID(); val empUser = UUID.randomUUID()
+        fileAdapter.setUser(tenant, boss.id, bossUser); fileAdapter.setUser(tenant, e.id, empUser)
+        val principal = FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER"))
+        val leaveRepo = R2dbcHrLeaveAdapter(db)
+        val svc = LeaveService(HrAccessService(principal, grants, audit, uow), fileAdapter, leaveRepo, R2dbcHrAttendanceAdapter(db),
+            R2dbcEmployeeDocumentAdapter(db), audit, uow)
+        svc.addPolicy(VacationPolicyCommand(LocalDate.of(2000, 1, 1), 15, 5, 1, 15, "CT art. 69"))
+        val vac = svc.createType(LeaveTypeCommand("VAC", "Vacaciones", LeaveUnit.DAYS, CountMode.CALENDAR, true, true, false))
+        val perm = svc.createType(LeaveTypeCommand("PERM", "Permiso", LeaveUnit.HOURS, CountMode.CALENDAR, true, false, false))
+        val updated = svc.updateType(perm.id, 0, LeaveTypeCommand("PERM", "Permiso personal", LeaveUnit.HOURS, CountMode.CALENDAR, false, false, false), true)
+        assertEquals(1, updated.version)
+        svc.addAdjustment(e.id, BigDecimal("-1.5"), "Saldo migrado")
+
+        principal.principal = AuthenticatedPrincipal(empUser, tenant, "MEMBER")
+        assertEquals(BigDecimal("89.50"), svc.myBalance().available) // 5×15 + 16 − 1,5
+        val r = svc.request(LeaveRequestCommand(vac.id, today.plusDays(20), today.plusDays(34), null, null, "Viaje", null))
+        val h = svc.request(LeaveRequestCommand(perm.id, today.plusDays(2), today.plusDays(2), LocalTime.of(9, 0), LocalTime.of(10, 15), null, null))
+        assertEquals(BigDecimal("1.25"), leaveRepo.findRequest(tenant, h.id)!!.quantity)
+        assertThrows<HrConflictException> { svc.request(LeaveRequestCommand(vac.id, today.plusDays(30), today.plusDays(31), null, null, null, null)) }
+        assertEquals(BigDecimal("15.00"), svc.myBalance().pending)
+
+        principal.principal = AuthenticatedPrincipal(bossUser, tenant, "MEMBER")
+        assertEquals(setOf(r.id, h.id), svc.pendingApprovals().map { it.id }.toSet())
+        svc.approve(r.id, 0, "OK")
+        assertEquals(LeaveStatus.APPROVED, leaveRepo.findRequest(tenant, r.id)!!.status)
+        principal.principal = AuthenticatedPrincipal(empUser, tenant, "MEMBER")
+        assertEquals(BigDecimal("15.00"), svc.myBalance().taken)
+        assertEquals(2, svc.myRequests(today, today.plusDays(60)).size)
+        assertEquals(1, svc.myRequests(today.plusDays(25), today.plusDays(26)).size)
+        // Otro tenant no ve nada.
+        assertNull(leaveRepo.findRequest(UUID.randomUUID(), r.id))
+        assertTrue(leaveRepo.pendingRequests(UUID.randomUUID(), null).isEmpty())
+        assertTrue(audit.find(tenant, "EMPLOYEE", e.id, null, null, 50).map { it.action }.containsAll(listOf("LEAVE_REQUESTED", "LEAVE_APPROVED", "VACATION_ADJUSTED")))
+    }
 }

@@ -95,4 +95,15 @@ class AttendanceCalculatorTest {
         assertEquals(2, d.anomalies.size)
         assertEquals(0, d.workedMinutes)
     }
+
+    @Test
+    fun `permiso por horas al inicio corre la entrada esperada y descuenta minutos`() {
+        val abs = mapOf(monday to listOf(org.stuvvion.stuverp.core.model.hr.leave.ApprovedAbsence(monday, "Permiso", LocalTime.of(8, 0), LocalTime.of(10, 0))))
+        val d = AttendanceCalculator.daily(monday, monday, { gye }, { office }, emptyMap(),
+            listOf(punch(at(monday, 10, 3), PunchType.IN), punch(at(monday, 17, 0), PunchType.OUT)), later, abs).single()
+        assertEquals(DayStatus.PRESENT, d.status)
+        assertEquals(0, d.lateMinutes)
+        assertEquals(360, d.scheduledMinutes)
+        assertEquals(listOf("Permiso"), d.leaves)
+    }
 }
