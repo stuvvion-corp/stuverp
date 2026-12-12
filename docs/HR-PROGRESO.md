@@ -25,7 +25,7 @@ Especificación: `prompt_maestro_erp_facturacion_rrhh_ia.md` §4. Hallazgos téc
 | 4 | Documentos del expediente: versiones inmutables, SHA-256 verificado en cada descarga, S3 (SSE), tipos PDF/PNG/JPEG validados por firma, máx. 10 MB, categorías confidenciales (MEDICAL/DISCIPLINARY), archivo en vez de borrado | Hecho |
 | 5 | Competencias (nivel 1–5, origen, histórico; búsqueda de talento por nivel mínimo) y experiencia laboral previa | Hecho |
 | 6 | Asistencia (§4.5): horarios, marcaciones con tenant (ERP-F-21), permisos/vacaciones con aprobación | Siguiente |
-| 7+ | Nómina parametrizable (ERP-F-21); nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
+| 7+ | Nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
 
 ## API (base `/api/v1/hr`)
 `GET /me/access` · `GET|POST /access/grants` · `DELETE /access/grants/{userId}/{role}` · `GET /audit?entityType&entityId&from&to&limit`
