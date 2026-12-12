@@ -25,12 +25,13 @@ import org.stuvvion.stuverp.core.service.hr.org.OrgStructureService
 import org.stuvvion.stuverp.core.service.hr.org.OrgUnitCommand
 import org.stuvvion.stuverp.core.service.hr.org.PositionCommand
 import org.stuvvion.stuverp.infrastructure.persistence.hr.*
-import org.stuvvion.stuverp.infrastructure.persistence.adapters.EmployeePersistenceAdapter
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
 import java.time.LocalTime
 import org.stuvvion.stuverp.core.model.hr.leave.*
+import org.stuvvion.stuverp.core.model.hr.payroll.*
+import org.stuvvion.stuverp.core.service.hr.payroll.*
 import org.stuvvion.stuverp.core.service.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.attendance.DayStatus
 import org.stuvvion.stuverp.core.model.hr.attendance.PunchType
@@ -134,11 +135,8 @@ class HrPersistenceIntegrationTest {
         assertTrue(svc.list(EmployeeFilter(search = "%")).isEmpty())
         // Cargo y unidad ocupados no se desactivan.
         assertThrows<HrConflictException> { org.setPositionActive(p2.id, p2.version, false) }
-        // Nómina/asistencia leen el mismo registro (ERP-F-20).
-        val legacy = EmployeePersistenceAdapter(db).findById(e.id, tenant)!!
-        assertEquals("1710034065", legacy.rucOrCedula)
-        assertEquals(BigDecimal("1500.50"), legacy.baseSalary)
-        assertNull(EmployeePersistenceAdapter(db).findById(e.id, UUID.randomUUID()))
+        assertEquals(BigDecimal("1500.50"), R2dbcEmployeeFileAdapter(db).find(tenant, e.id)!!.baseSalary)
+        assertNull(R2dbcEmployeeFileAdapter(db).find(UUID.randomUUID(), e.id))
         // Misma cédula en otro tenant es válida; una sola asignación abierta por colaborador (índice parcial).
         val other = UUID.randomUUID()
         val oc = services(other).createUnit(company("EMP"))
@@ -402,5 +400,57 @@ class HrPersistenceIntegrationTest {
         assertNull(leaveRepo.findRequest(UUID.randomUUID(), r.id))
         assertTrue(leaveRepo.pendingRequests(UUID.randomUUID(), null).isEmpty())
         assertTrue(audit.find(tenant, "EMPLOYEE", e.id, null, null, 50).map { it.action }.containsAll(listOf("LEAVE_REQUESTED", "LEAVE_APPROVED", "VACATION_ADJUSTED")))
+    }
+
+    @Test
+    fun `nomina en PostgreSQL - parametros, novedades, calculo, aprobacion y rol de pagos`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("PAY"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "CJ", "Cajero", null, null, null, null, 2, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("0926687856"), LocalDate.of(2020, 1, 1), p.id, null, BigDecimal("1000"), null))
+        val user = UUID.randomUUID()
+        R2dbcEmployeeFileAdapter(db).setUser(tenant, e.id, user)
+        val calculator = UUID.randomUUID()
+        val principal = FakePrincipal(AuthenticatedPrincipal(calculator, tenant, "MEMBER"))
+        grants.grant(org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant(tenant, calculator, HrRole.HR_MANAGER, UUID.randomUUID(), Instant.now()))
+        val payRepo = R2dbcHrPayrollAdapter(db)
+        val svc = PayrollService(HrAccessService(principal, grants, audit, uow), R2dbcEmployeeFileAdapter(db), payRepo, R2dbcHrLeaveAdapter(db), audit, uow)
+        val period = java.time.YearMonth.now(java.time.ZoneId.of("America/Guayaquil")).minusMonths(1)
+        mapOf(PayrollParam.SBU to "470", PayrollParam.MONTH_DAYS to "30", PayrollParam.MONTHLY_HOURS to "240",
+            PayrollParam.IESS_PERSONAL_RATE to "0.0945", PayrollParam.IESS_EMPLOYER_RATE to "0.1115", PayrollParam.SUPPLEMENTARY_SURCHARGE to "0.5",
+            PayrollParam.EXTRAORDINARY_SURCHARGE to "1", PayrollParam.THIRTEENTH_DIVISOR to "12", PayrollParam.FOURTEENTH_DIVISOR to "12",
+            PayrollParam.RESERVE_FUND_RATE to "0.0833", PayrollParam.RESERVE_FUND_MIN_MONTHS to "12", PayrollParam.VACATION_PROVISION_DIVISOR to "24",
+        ).forEach { (k, v) -> svc.addParameter(k, LocalDate.of(2000, 1, 1), BigDecimal(v), "test") }
+        svc.setTaxTable(period.year, listOf(TaxBracketCommand(BigDecimal.ZERO, BigDecimal("12000"), BigDecimal.ZERO, BigDecimal.ZERO),
+            TaxBracketCommand(BigDecimal("12000"), null, BigDecimal.ZERO, BigDecimal("0.05"))))
+        assertEquals(2, svc.taxTable(period.year).size)
+        val s = svc.updateSettings(e.id, null, PayrollSettingsCommand(false, false, true, BigDecimal("10")))
+        assertEquals(BigDecimal("10.00"), payRepo.settings(tenant, e.id)!!.annualTaxRebate)
+        svc.updateSettings(e.id, s.version, PayrollSettingsCommand(false, false, true, BigDecimal.ZERO))
+        svc.addItem(e.id, period, PayrollItemCommand(PayrollConcept.OVERTIME_SUPPLEMENTARY, BigDecimal("10"), null, null))
+        svc.addItem(e.id, period, PayrollItemCommand(PayrollConcept.COMMISSION, null, BigDecimal("100"), null))
+        val adv = svc.addItem(e.id, period, PayrollItemCommand(PayrollConcept.ADVANCE, null, BigDecimal("50"), null))
+        assertEquals(3, svc.items(period, e.id).size)
+
+        val run = svc.calculate(period)
+        val line = svc.lines(run.id).single()
+        assertEquals(BigDecimal("1096.85"), line.net) // mismo caso que PayrollEngineTest
+        assertEquals(BigDecimal("62.50"), line.entries.single { it.code == "OVERTIME_SUPPLEMENTARY" }.amount)
+        assertEquals("0.0945", line.parameters["IESS_PERSONAL_RATE"])
+        svc.removeItem(adv.id)
+        val run2 = svc.calculate(period)
+        assertEquals(BigDecimal("1146.85"), svc.lines(run2.id).single().net)
+
+        principal.principal = AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")
+        val approved = svc.approve(run2.id, run2.version)
+        assertEquals(RunStatus.APPROVED, payRepo.findRun(tenant, run2.id)!!.status)
+        assertEquals(approved.version, payRepo.findRun(tenant, run2.id)!!.version)
+        principal.principal = AuthenticatedPrincipal(user, tenant, "MEMBER")
+        val slip = svc.myPayslips().single()
+        assertEquals(period.atDay(1), slip.period)
+        assertEquals(BigDecimal("1146.85"), slip.line.net)
+        assertTrue(payRepo.approvedLines(UUID.randomUUID(), e.id).isEmpty())
+        assertTrue(payRepo.runs(UUID.randomUUID(), period.year).isEmpty())
     }
 }

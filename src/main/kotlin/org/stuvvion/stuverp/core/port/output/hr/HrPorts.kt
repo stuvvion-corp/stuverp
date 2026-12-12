@@ -24,6 +24,7 @@ import org.stuvvion.stuverp.core.model.hr.employee.EmployeeAssignment
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeFilter
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord
 import org.stuvvion.stuverp.core.model.hr.leave.*
+import org.stuvvion.stuverp.core.model.hr.payroll.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -210,4 +211,32 @@ interface HrLeaveRepositoryPort {
     suspend fun vacationDays(tenantId: UUID, employeeId: UUID, status: LeaveStatus): BigDecimal
     /** PENDING del tenant; si [managerEmployeeId] no es null, solo de sus reportes directos. */
     suspend fun pendingRequests(tenantId: UUID, managerEmployeeId: UUID?): List<LeaveRequest>
+}
+
+interface HrPayrollRepositoryPort {
+    suspend fun parameters(tenantId: UUID): List<PayrollParameter>
+    suspend fun insertParameter(p: PayrollParameter)
+
+    suspend fun taxBrackets(tenantId: UUID, year: Int): List<TaxBracket>
+    suspend fun replaceTaxBrackets(tenantId: UUID, year: Int, brackets: List<TaxBracket>)
+
+    suspend fun settings(tenantId: UUID, employeeId: UUID): EmployeePayrollSettings?
+    suspend fun allSettings(tenantId: UUID): List<EmployeePayrollSettings>
+    /** Inserta (expectedVersion null) o actualiza con bloqueo optimista; false en conflicto. */
+    suspend fun saveSettings(s: EmployeePayrollSettings, expectedVersion: Long?): Boolean
+
+    suspend fun items(tenantId: UUID, period: LocalDate, employeeId: UUID?): List<PayrollItem>
+    suspend fun insertItem(i: PayrollItem)
+    suspend fun deleteItem(tenantId: UUID, id: UUID): PayrollItem?
+    suspend fun findItem(tenantId: UUID, id: UUID): PayrollItem?
+
+    suspend fun findRun(tenantId: UUID, id: UUID): PayrollRun?
+    suspend fun findRunByPeriod(tenantId: UUID, period: LocalDate): PayrollRun?
+    suspend fun runs(tenantId: UUID, year: Int): List<PayrollRun>
+    suspend fun insertRun(r: PayrollRun)
+    suspend fun updateRun(r: PayrollRun, expectedVersion: Long): PayrollRun?
+    suspend fun replaceLines(tenantId: UUID, runId: UUID, lines: List<PayrollLine>)
+    suspend fun lines(tenantId: UUID, runId: UUID): List<PayrollLine>
+    /** Líneas del colaborador en roles aprobados, más reciente primero. */
+    suspend fun approvedLines(tenantId: UUID, employeeId: UUID): List<Pair<PayrollRun, PayrollLine>>
 }

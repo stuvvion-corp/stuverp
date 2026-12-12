@@ -10,6 +10,7 @@ import org.stuvvion.stuverp.core.model.hr.org.Position
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.model.hr.attendance.*
 import org.stuvvion.stuverp.core.model.hr.leave.*
+import org.stuvvion.stuverp.core.model.hr.payroll.*
 import org.stuvvion.stuverp.core.port.output.hr.*
 import java.time.Instant
 import java.util.UUID
@@ -311,4 +312,47 @@ class InMemoryLeave(private val file: InMemoryEmployeeFile) : HrLeaveRepositoryP
     override suspend fun pendingRequests(tenantId: UUID, managerEmployeeId: UUID?) =
         requests.values.filter { it.tenantId == tenantId && it.status == LeaveStatus.PENDING &&
             (managerEmployeeId == null || file.employees[it.employeeId]?.managerId == managerEmployeeId) }
+}
+
+class InMemoryPayroll : HrPayrollRepositoryPort {
+    val params = mutableListOf<PayrollParameter>()
+    val brackets = mutableListOf<TaxBracket>()
+    val settings = linkedMapOf<UUID, EmployeePayrollSettings>()
+    val items = linkedMapOf<UUID, PayrollItem>()
+    val runs = linkedMapOf<UUID, PayrollRun>()
+    val lines = mutableListOf<PayrollLine>()
+
+    override suspend fun parameters(tenantId: UUID) = params.filter { it.tenantId == tenantId }
+    override suspend fun insertParameter(p: PayrollParameter) { params += p }
+    override suspend fun taxBrackets(tenantId: UUID, year: Int) = brackets.filter { it.tenantId == tenantId && it.fiscalYear == year }.sortedBy { it.lowerBound }
+    override suspend fun replaceTaxBrackets(tenantId: UUID, year: Int, brackets: List<TaxBracket>) {
+        this.brackets.removeAll { it.tenantId == tenantId && it.fiscalYear == year }; this.brackets += brackets
+    }
+    override suspend fun settings(tenantId: UUID, employeeId: UUID) = settings[employeeId]?.takeIf { it.tenantId == tenantId }
+    override suspend fun allSettings(tenantId: UUID) = settings.values.filter { it.tenantId == tenantId }
+    override suspend fun saveSettings(s: EmployeePayrollSettings, expectedVersion: Long?): Boolean {
+        val cur = settings[s.employeeId]
+        if (expectedVersion == null && cur != null) return false
+        if (expectedVersion != null && cur?.version != expectedVersion) return false
+        settings[s.employeeId] = s; return true
+    }
+    override suspend fun items(tenantId: UUID, period: java.time.LocalDate, employeeId: UUID?) =
+        items.values.filter { it.tenantId == tenantId && it.period == period && (employeeId == null || it.employeeId == employeeId) }
+    override suspend fun insertItem(i: PayrollItem) { items[i.id] = i }
+    override suspend fun deleteItem(tenantId: UUID, id: UUID) = findItem(tenantId, id)?.also { items.remove(id) }
+    override suspend fun findItem(tenantId: UUID, id: UUID) = items[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun findRun(tenantId: UUID, id: UUID) = runs[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun findRunByPeriod(tenantId: UUID, period: java.time.LocalDate) = runs.values.firstOrNull { it.tenantId == tenantId && it.period == period }
+    override suspend fun runs(tenantId: UUID, year: Int) = runs.values.filter { it.tenantId == tenantId && it.period.year == year }.sortedBy { it.period }
+    override suspend fun insertRun(r: PayrollRun) { runs[r.id] = r }
+    override suspend fun updateRun(r: PayrollRun, expectedVersion: Long): PayrollRun? {
+        val cur = findRun(r.tenantId, r.id)?.takeIf { it.version == expectedVersion } ?: return null
+        return r.copy(version = cur.version + 1).also { runs[it.id] = it }
+    }
+    override suspend fun replaceLines(tenantId: UUID, runId: UUID, lines: List<PayrollLine>) {
+        this.lines.removeAll { it.tenantId == tenantId && it.runId == runId }; this.lines += lines
+    }
+    override suspend fun lines(tenantId: UUID, runId: UUID) = lines.filter { it.tenantId == tenantId && it.runId == runId }
+    override suspend fun approvedLines(tenantId: UUID, employeeId: UUID) = lines.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+        .mapNotNull { l -> runs[l.runId]?.takeIf { it.status == RunStatus.APPROVED }?.let { it to l } }.sortedByDescending { it.first.period }
 }

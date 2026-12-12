@@ -15,6 +15,8 @@ enum class HrPermission {
     ATTENDANCE_READ, ATTENDANCE_WRITE,
     /** Ausencias: consultar solicitudes/saldos de terceros; configurar tipos, políticas y ajustes; aprobar cualquier solicitud. */
     LEAVE_READ, LEAVE_WRITE, LEAVE_APPROVE,
+    /** Nómina: consultar roles; parámetros, novedades y cálculo; aprobar el rol del período. */
+    PAYROLL_READ, PAYROLL_WRITE, PAYROLL_APPROVE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -30,6 +32,7 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.COMPENSATION_READ, HrPermission.COMPENSATION_WRITE, HrPermission.AUDIT_READ,
             HrPermission.ATTENDANCE_READ, HrPermission.ATTENDANCE_WRITE,
             HrPermission.LEAVE_READ, HrPermission.LEAVE_WRITE, HrPermission.LEAVE_APPROVE,
+            HrPermission.PAYROLL_READ, HrPermission.PAYROLL_WRITE,
         )
     ),
     HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),
