@@ -429,3 +429,101 @@ CREATE TABLE IF NOT EXISTS hr_leave_requests (
 );
 CREATE INDEX IF NOT EXISTS ix_hr_leave_req_emp ON hr_leave_requests (tenant_id, employee_id, start_date);
 CREATE INDEX IF NOT EXISTS ix_hr_leave_req_status ON hr_leave_requests (tenant_id, status);
+
+-- =====================================================================
+-- Incremento 8: nómina parametrizable (Ecuador)
+-- =====================================================================
+
+-- Parámetros legales versionados por vigencia (SBU, tasas IESS, recargos, etc.). Append-only.
+CREATE TABLE IF NOT EXISTS hr_payroll_parameters (
+    id              UUID           PRIMARY KEY,
+    tenant_id       UUID           NOT NULL,
+    param_key       VARCHAR(40)    NOT NULL,
+    effective_from  DATE           NOT NULL,
+    value           NUMERIC(14,6)  NOT NULL,
+    legal_reference VARCHAR(200),
+    created_by      UUID           NOT NULL,
+    created_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_payroll_param UNIQUE (tenant_id, param_key, effective_from)
+);
+
+-- Tabla de impuesto a la renta por año fiscal (publicada por el SRI; se carga como dato).
+CREATE TABLE IF NOT EXISTS hr_income_tax_brackets (
+    id            UUID           PRIMARY KEY,
+    tenant_id     UUID           NOT NULL,
+    fiscal_year   INTEGER        NOT NULL,
+    lower_bound   NUMERIC(14,2)  NOT NULL,
+    upper_bound   NUMERIC(14,2),
+    base_tax      NUMERIC(14,2)  NOT NULL,
+    marginal_rate NUMERIC(7,6)   NOT NULL,
+    created_by    UUID           NOT NULL,
+    created_at    TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_tax_bracket UNIQUE (tenant_id, fiscal_year, lower_bound),
+    CONSTRAINT ck_hr_tax_bracket CHECK (lower_bound >= 0 AND (upper_bound IS NULL OR upper_bound > lower_bound)
+        AND base_tax >= 0 AND marginal_rate >= 0 AND marginal_rate < 1)
+);
+
+-- Elecciones del colaborador: mensualizar décimos y fondos de reserva; rebaja anual de IR por gastos personales.
+CREATE TABLE IF NOT EXISTS hr_employee_payroll_settings (
+    employee_id           UUID           PRIMARY KEY REFERENCES employees(id),
+    tenant_id             UUID           NOT NULL,
+    thirteenth_monthly    BOOLEAN        NOT NULL,
+    fourteenth_monthly    BOOLEAN        NOT NULL,
+    reserve_fund_monthly  BOOLEAN        NOT NULL,
+    annual_tax_rebate     NUMERIC(12,2)  NOT NULL DEFAULT 0,
+    version               BIGINT         NOT NULL DEFAULT 0,
+    updated_by            UUID           NOT NULL,
+    updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_pay_settings CHECK (annual_tax_rebate >= 0)
+);
+
+-- Novedades del período (comisiones, bonos, horas extra aprobadas, anticipos, préstamos, descuentos).
+CREATE TABLE IF NOT EXISTS hr_payroll_items (
+    id           UUID           PRIMARY KEY,
+    tenant_id    UUID           NOT NULL,
+    employee_id  UUID           NOT NULL REFERENCES employees(id),
+    period       DATE           NOT NULL,
+    concept      VARCHAR(30)    NOT NULL,
+    quantity     NUMERIC(10,2),
+    amount       NUMERIC(12,2),
+    description  VARCHAR(300),
+    created_by   UUID           NOT NULL,
+    created_at   TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_pay_item CHECK ((quantity IS NULL) <> (amount IS NULL) AND COALESCE(quantity, amount) > 0)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_pay_items ON hr_payroll_items (tenant_id, period, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_payroll_runs (
+    id             UUID           PRIMARY KEY,
+    tenant_id      UUID           NOT NULL,
+    period         DATE           NOT NULL,
+    status         VARCHAR(10)    NOT NULL,
+    employees      INTEGER        NOT NULL DEFAULT 0,
+    total_gross    NUMERIC(14,2)  NOT NULL DEFAULT 0,
+    total_net      NUMERIC(14,2)  NOT NULL DEFAULT 0,
+    total_employer NUMERIC(14,2)  NOT NULL DEFAULT 0,
+    calculated_by  UUID,
+    calculated_at  TIMESTAMPTZ,
+    approved_by    UUID,
+    approved_at    TIMESTAMPTZ,
+    version        BIGINT         NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_payroll_run UNIQUE (tenant_id, period),
+    CONSTRAINT ck_hr_payroll_run CHECK (status IN ('DRAFT','CALCULATED','APPROVED'))
+);
+
+-- Resultado por colaborador; el detalle (conceptos y parámetros usados) queda en jsonb para trazabilidad.
+CREATE TABLE IF NOT EXISTS hr_payroll_lines (
+    id            UUID           PRIMARY KEY,
+    tenant_id     UUID           NOT NULL,
+    run_id        UUID           NOT NULL REFERENCES hr_payroll_runs(id) ON DELETE CASCADE,
+    employee_id   UUID           NOT NULL REFERENCES employees(id),
+    days_paid     NUMERIC(5,2)   NOT NULL,
+    gross         NUMERIC(12,2)  NOT NULL,
+    deductions    NUMERIC(12,2)  NOT NULL,
+    net           NUMERIC(12,2)  NOT NULL,
+    employer_cost NUMERIC(12,2)  NOT NULL,
+    detail        JSONB          NOT NULL,
+    CONSTRAINT ux_hr_payroll_line UNIQUE (run_id, employee_id)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_payroll_lines_emp ON hr_payroll_lines (tenant_id, employee_id);
