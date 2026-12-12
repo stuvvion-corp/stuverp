@@ -11,6 +11,8 @@ enum class HrPermission {
     AUDIT_READ,
     /** Datos bancarios: ver número completo / registrar cuenta. Solo HR_ADMIN y OWNER. */
     BANKING_READ, BANKING_WRITE,
+    /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
+    CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
     ACCESS_ADMIN,
 }

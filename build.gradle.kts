@@ -64,6 +64,8 @@ dependencies {
     implementation("org.springframework.cloud:spring-cloud-starter-circuitbreaker-reactor-resilience4j")
     implementation("org.springframework.cloud:spring-cloud-starter-gateway-server-webflux")
     implementation("org.postgresql:r2dbc-postgresql:1.1.2.RELEASE")
+    implementation(platform("software.amazon.awssdk:bom:2.60.4"))
+    implementation("software.amazon.awssdk:s3") // documentos del expediente (RR. HH.)
     implementation("io.konform:konform-jvm:0.11.1")
     implementation("io.konform:konform:0.11.1")
     implementation("tools.jackson.module:jackson-module-kotlin")

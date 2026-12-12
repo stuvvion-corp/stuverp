@@ -165,3 +165,37 @@ class InMemoryProfile : EmployeeProfileRepositoryPort {
 }
 
 const val TEST_HR_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes, solo tests
+
+class InMemoryStorage : DocumentStoragePort {
+    val objects = mutableMapOf<String, ByteArray>()
+    var failPut = false
+    override suspend fun put(key: String, contentType: String, bytes: ByteArray, sha256Hex: String) {
+        if (failPut) error("S3 caído"); objects[key] = bytes
+    }
+    override suspend fun get(key: String) = objects[key] ?: error("no existe $key")
+    override suspend fun delete(key: String) { objects.remove(key) }
+}
+
+class InMemoryDocuments : EmployeeDocumentRepositoryPort {
+    val docs = linkedMapOf<UUID, EmployeeDocument>()
+    val versions = mutableListOf<DocumentVersion>()
+    override suspend fun find(tenantId: UUID, employeeId: UUID, documentId: UUID) =
+        docs[documentId]?.takeIf { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun list(tenantId: UUID, employeeId: UUID, includeArchived: Boolean) =
+        docs.values.filter { it.tenantId == tenantId && it.employeeId == employeeId && (includeArchived || !it.archived) }
+    override suspend fun insert(document: EmployeeDocument) { docs[document.id] = document }
+    override suspend fun advanceVersion(tenantId: UUID, documentId: UUID, expectedVersion: Int, at: Instant): Boolean {
+        val d = docs[documentId]?.takeIf { it.tenantId == tenantId && it.currentVersion == expectedVersion && !it.archived } ?: return false
+        docs[documentId] = d.copy(currentVersion = expectedVersion + 1, updatedAt = at); return true
+    }
+    override suspend fun setArchived(tenantId: UUID, documentId: UUID, archived: Boolean, at: Instant) {
+        docs[documentId] = docs[documentId]!!.copy(archived = archived, updatedAt = at)
+    }
+    override suspend fun versions(tenantId: UUID, documentId: UUID) =
+        versions.filter { it.tenantId == tenantId && it.documentId == documentId }.sortedByDescending { it.version }
+    override suspend fun version(tenantId: UUID, documentId: UUID, version: Int) =
+        versions.firstOrNull { it.tenantId == tenantId && it.documentId == documentId && it.version == version }
+    override suspend fun insertVersion(version: DocumentVersion) { versions += version }
+}
+
+val PDF_BYTES = "%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".toByteArray()
