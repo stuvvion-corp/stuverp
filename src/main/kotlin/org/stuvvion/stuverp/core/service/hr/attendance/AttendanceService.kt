@@ -12,6 +12,9 @@ import org.stuvvion.stuverp.core.model.hr.employee.EmployeeStatus
 import org.stuvvion.stuverp.core.port.output.hr.EmployeeFileRepositoryPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAttendanceRepositoryPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
+import org.stuvvion.stuverp.core.port.output.hr.HrLeaveRepositoryPort
+import org.stuvvion.stuverp.core.model.hr.leave.ApprovedAbsence
+import org.stuvvion.stuverp.core.model.hr.leave.LeaveStatus
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import org.stuvvion.stuverp.core.service.hr.access.HrAccessService
 import org.stuvvion.stuverp.core.service.hr.access.HrAccessService.Companion.event
@@ -42,6 +45,7 @@ class AttendanceService(
     private val access: HrAccessService,
     private val employees: EmployeeFileRepositoryPort,
     private val repo: HrAttendanceRepositoryPort,
+    private val leaves: HrLeaveRepositoryPort,
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
 ) {
@@ -270,7 +274,13 @@ class AttendanceService(
         // Margen: turnos nocturnos y zonas horarias distintas a la por defecto.
         val punches = repo.punches(actor.tenantId, employeeId, from.minusDays(1).atStartOfDay(DEFAULT_ZONE).toInstant(),
             to.plusDays(2).atStartOfDay(DEFAULT_ZONE).toInstant())
-        return AttendanceCalculator.daily(from, to, zoneFor, scheduleFor, holidays, punches, now())
+        val approved = leaves.requestsByEmployee(actor.tenantId, employeeId, from, to).filter { it.status == LeaveStatus.APPROVED }
+        val typeNames = approved.map { it.leaveTypeId }.distinct().associateWith { leaves.findType(actor.tenantId, it)?.name ?: "Ausencia" }
+        val absences = approved.flatMap { r ->
+            generateSequence(maxOf(r.startDate, from)) { it.plusDays(1) }.takeWhile { !it.isAfter(minOf(r.endDate, to)) }
+                .map { ApprovedAbsence(it, typeNames.getValue(r.leaveTypeId), r.startTime, r.endTime) }.toList()
+        }.groupBy { it.date }
+        return AttendanceCalculator.daily(from, to, zoneFor, scheduleFor, holidays, punches, now(), absences)
     }
 
     // ---------------- Reglas ----------------

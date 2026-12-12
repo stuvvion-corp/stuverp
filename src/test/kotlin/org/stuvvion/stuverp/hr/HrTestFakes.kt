@@ -9,6 +9,7 @@ import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.model.hr.attendance.*
+import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.port.output.hr.*
 import java.time.Instant
 import java.util.UUID
@@ -270,4 +271,44 @@ class InMemoryAttendance : HrAttendanceRepositoryPort {
         if (i < 0) return false
         punches[i] = punches[i].copy(voided = true, voidReason = reason); return true
     }
+}
+
+class InMemoryLeave(private val file: InMemoryEmployeeFile) : HrLeaveRepositoryPort {
+    val types = linkedMapOf<UUID, LeaveType>()
+    val policies = mutableListOf<VacationPolicy>()
+    val adjustments = mutableListOf<LeaveAdjustment>()
+    val requests = linkedMapOf<UUID, LeaveRequest>()
+
+    override suspend fun findType(tenantId: UUID, id: UUID) = types[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun listTypes(tenantId: UUID, includeInactive: Boolean) = types.values.filter { it.tenantId == tenantId && (includeInactive || it.active) }
+    override suspend fun typeCodeExists(tenantId: UUID, code: String, excludeId: UUID?) =
+        types.values.any { it.tenantId == tenantId && it.code == code && it.id != excludeId }
+    override suspend fun insertType(t: LeaveType) { types[t.id] = t }
+    override suspend fun updateType(t: LeaveType, expectedVersion: Long): LeaveType? {
+        val cur = findType(t.tenantId, t.id)?.takeIf { it.version == expectedVersion } ?: return null
+        return t.copy(version = cur.version + 1).also { types[it.id] = it }
+    }
+    override suspend fun policies(tenantId: UUID) = policies.filter { it.tenantId == tenantId }.sortedBy { it.effectiveFrom }
+    override suspend fun insertPolicy(p: VacationPolicy) { policies += p }
+    override suspend fun adjustments(tenantId: UUID, employeeId: UUID) = adjustments.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun insertAdjustment(a: LeaveAdjustment) { adjustments += a }
+    override suspend fun findRequest(tenantId: UUID, id: UUID) = requests[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun insertRequest(r: LeaveRequest) { requests[r.id] = r }
+    override suspend fun updateRequest(r: LeaveRequest, expectedVersion: Long): LeaveRequest? {
+        val cur = findRequest(r.tenantId, r.id)?.takeIf { it.version == expectedVersion } ?: return null
+        return cur.copy(status = r.status, decidedBy = r.decidedBy, decidedAt = r.decidedAt, decisionComment = r.decisionComment,
+            updatedAt = r.updatedAt, version = expectedVersion + 1).also { requests[it.id] = it }
+    }
+    override suspend fun requestsByEmployee(tenantId: UUID, employeeId: UUID, from: java.time.LocalDate?, to: java.time.LocalDate?) =
+        requests.values.filter { it.tenantId == tenantId && it.employeeId == employeeId && (to == null || !it.startDate.isAfter(to)) &&
+            (from == null || !it.endDate.isBefore(from)) }.sortedByDescending { it.startDate }
+    override suspend fun activeOverlapping(tenantId: UUID, employeeId: UUID, from: java.time.LocalDate, to: java.time.LocalDate, excludeId: UUID?) =
+        requests.values.filter { it.tenantId == tenantId && it.employeeId == employeeId && it.id != excludeId &&
+            it.status in setOf(LeaveStatus.PENDING, LeaveStatus.APPROVED) && !it.startDate.isAfter(to) && !it.endDate.isBefore(from) }
+    override suspend fun vacationDays(tenantId: UUID, employeeId: UUID, status: LeaveStatus) =
+        requests.values.filter { it.tenantId == tenantId && it.employeeId == employeeId && it.deductsVacation && it.status == status }
+            .fold(java.math.BigDecimal.ZERO) { s, r -> s + r.quantity }
+    override suspend fun pendingRequests(tenantId: UUID, managerEmployeeId: UUID?) =
+        requests.values.filter { it.tenantId == tenantId && it.status == LeaveStatus.PENDING &&
+            (managerEmployeeId == null || file.employees[it.employeeId]?.managerId == managerEmployeeId) }
 }

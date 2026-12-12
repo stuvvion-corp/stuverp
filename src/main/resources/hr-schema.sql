@@ -346,3 +346,86 @@ CREATE TABLE IF NOT EXISTS hr_attendance_punches (
 CREATE INDEX IF NOT EXISTS ix_hr_punch_emp_time ON hr_attendance_punches (tenant_id, employee_id, punched_at);
 -- Idempotencia para dispositivos/integraciones: el mismo external_id no se registra dos veces.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_punch_external ON hr_attendance_punches (tenant_id, source, external_id) WHERE external_id IS NOT NULL;
+
+-- =====================================================================
+-- Incremento 7: permisos, licencias y vacaciones con aprobación
+-- =====================================================================
+
+-- Tipos de ausencia por tenant (datos, no código): vacaciones, permisos, licencias, etc.
+CREATE TABLE IF NOT EXISTS hr_leave_types (
+    id                 UUID         PRIMARY KEY,
+    tenant_id          UUID         NOT NULL,
+    code               VARCHAR(30)  NOT NULL,
+    name               VARCHAR(150) NOT NULL,
+    unit               VARCHAR(5)   NOT NULL,
+    count_mode         VARCHAR(10)  NOT NULL,
+    paid               BOOLEAN      NOT NULL,
+    deducts_vacation   BOOLEAN      NOT NULL DEFAULT FALSE,
+    requires_document  BOOLEAN      NOT NULL DEFAULT FALSE,
+    active             BOOLEAN      NOT NULL DEFAULT TRUE,
+    version            BIGINT       NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_leave_types_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_hr_leave_unit CHECK (unit IN ('DAYS','HOURS')),
+    CONSTRAINT ck_hr_leave_count CHECK (count_mode IN ('CALENDAR','WORKING')),
+    CONSTRAINT ck_hr_leave_vac_days CHECK (NOT deducts_vacation OR unit = 'DAYS')
+);
+
+-- Política de vacaciones versionada por vigencia (los valores legales se configuran, no se codifican).
+CREATE TABLE IF NOT EXISTS hr_vacation_policies (
+    id                   UUID        PRIMARY KEY,
+    tenant_id            UUID        NOT NULL,
+    effective_from       DATE        NOT NULL,
+    base_days            INTEGER     NOT NULL,
+    extra_after_years    INTEGER     NOT NULL,
+    extra_days_per_year  INTEGER     NOT NULL,
+    max_extra_days       INTEGER     NOT NULL,
+    legal_reference      VARCHAR(200),
+    created_by           UUID        NOT NULL,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_vac_policy UNIQUE (tenant_id, effective_from),
+    CONSTRAINT ck_hr_vac_policy CHECK (base_days >= 0 AND extra_after_years >= 0 AND extra_days_per_year >= 0 AND max_extra_days >= 0)
+);
+
+-- Ajustes de saldo (saldos iniciales migrados, correcciones) con motivo; append-only.
+CREATE TABLE IF NOT EXISTS hr_leave_adjustments (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    days         NUMERIC(7,2)  NOT NULL,
+    reason       TEXT          NOT NULL,
+    created_by   UUID          NOT NULL,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_leave_adj CHECK (days <> 0)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_leave_adj ON hr_leave_adjustments (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_leave_requests (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    employee_id       UUID          NOT NULL REFERENCES employees(id),
+    leave_type_id     UUID          NOT NULL REFERENCES hr_leave_types(id),
+    start_date        DATE          NOT NULL,
+    end_date          DATE          NOT NULL,
+    start_time        TIME,
+    end_time          TIME,
+    quantity          NUMERIC(7,2)  NOT NULL,
+    unit              VARCHAR(5)    NOT NULL,
+    deducts_vacation  BOOLEAN       NOT NULL,
+    status            VARCHAR(10)   NOT NULL,
+    reason            TEXT,
+    document_id       UUID          REFERENCES hr_employee_documents(id),
+    requested_by      UUID          NOT NULL,
+    decided_by        UUID,
+    decided_at        TIMESTAMPTZ,
+    decision_comment  TEXT,
+    version           BIGINT        NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_leave_req_dates CHECK (end_date >= start_date),
+    CONSTRAINT ck_hr_leave_req_status CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+    CONSTRAINT ck_hr_leave_req_qty CHECK (quantity > 0)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_leave_req_emp ON hr_leave_requests (tenant_id, employee_id, start_date);
+CREATE INDEX IF NOT EXISTS ix_hr_leave_req_status ON hr_leave_requests (tenant_id, status);

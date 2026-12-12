@@ -33,7 +33,7 @@ class AttendanceServiceTest {
     private val file = InMemoryEmployeeFile()
     private val repo = InMemoryAttendance()
     private val access = HrAccessService(principal, grants, audit, DirectUnitOfWork)
-    private val service = AttendanceService(access, file, repo, audit, DirectUnitOfWork)
+    private val service = AttendanceService(access, file, repo, InMemoryLeave(file), audit, DirectUnitOfWork)
     private val employee = UUID.randomUUID()
     private val employeeUser = UUID.randomUUID()
 

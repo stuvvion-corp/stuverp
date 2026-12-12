@@ -81,7 +81,7 @@ data class Punch(
     )
 }
 
-enum class DayStatus { PRESENT, LATE, ABSENT, INCOMPLETE, HOLIDAY, REST_DAY, NO_SCHEDULE, PENDING }
+enum class DayStatus { PRESENT, LATE, ABSENT, INCOMPLETE, HOLIDAY, REST_DAY, NO_SCHEDULE, PENDING, ON_LEAVE }
 
 /**
  * Resumen diario calculado (no almacenado) a partir de jornada, feriados y marcaciones.
@@ -95,6 +95,8 @@ data class DailyAttendance(
     val scheduledEnd: Instant?,
     val scheduledMinutes: Long,
     val holiday: String?,
+    /** Ausencias aprobadas del día (día completo o por horas). */
+    val leaves: List<String>,
     val firstIn: Instant?,
     val lastOut: Instant?,
     val workedMinutes: Long,
