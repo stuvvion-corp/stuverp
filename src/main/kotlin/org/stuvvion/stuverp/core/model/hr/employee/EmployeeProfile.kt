@@ -86,3 +86,48 @@ data class BankAccountView(
     val createdAt: Instant,
     val deactivatedAt: Instant?,
 )
+
+enum class CompetencyCategory { TECHNICAL, BEHAVIORAL, LEADERSHIP, LANGUAGE, OTHER }
+
+/** Origen de la valoración: autoevaluación, RR. HH., evaluación de desempeño (sección 4.7) o certificación. */
+enum class CompetencySource { SELF, HR, EVALUATION, CERTIFICATION }
+
+/** Valoración de una competencia (nivel 1–5). Se conserva el histórico: una nueva valoración no borra las anteriores. */
+data class Competency(
+    val id: UUID,
+    val tenantId: UUID,
+    val employeeId: UUID,
+    val name: String,
+    val category: CompetencyCategory,
+    val level: Int,
+    val source: CompetencySource,
+    val assessedOn: LocalDate,
+    val notes: String?,
+    val createdBy: UUID,
+    val createdAt: Instant,
+) {
+    fun auditSnapshot(): Map<String, Any?> = mapOf(
+        "name" to name, "category" to category.name, "level" to level, "source" to source.name,
+        "assessedOn" to assessedOn.toString(), "notes" to notes,
+    )
+}
+
+data class WorkExperience(
+    val id: UUID,
+    val tenantId: UUID,
+    val employeeId: UUID,
+    val company: String,
+    val jobTitle: String,
+    val startDate: LocalDate,
+    val endDate: LocalDate?,
+    val description: String?,
+    val createdAt: Instant,
+) {
+    fun auditSnapshot(): Map<String, Any?> = mapOf(
+        "company" to company, "jobTitle" to jobTitle, "startDate" to startDate.toString(),
+        "endDate" to endDate?.toString(), "description" to description,
+    )
+}
+
+/** Colaborador que cumple una competencia con nivel mínimo (búsqueda de talento / brechas). */
+data class CompetencyMatch(val employeeId: UUID, val firstName: String, val lastName: String, val name: String, val level: Int, val assessedOn: LocalDate)

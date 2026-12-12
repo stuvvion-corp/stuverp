@@ -30,6 +30,8 @@ import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
 import org.stuvvion.stuverp.core.model.hr.employee.EducationLevel
+import org.stuvvion.stuverp.core.model.hr.employee.CompetencyCategory
+import org.stuvvion.stuverp.core.model.hr.employee.CompetencySource
 import org.stuvvion.stuverp.core.model.hr.employee.DocumentCategory
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -240,6 +242,12 @@ class HrPersistenceIntegrationTest {
         svc.addEducation(e.id, EducationCommand(EducationLevel.BACHELOR, "UCE", "Ingeniería", null, LocalDate.of(2008, 1, 1), LocalDate.of(2013, 1, 1), true, null))
         svc.addCertification(e.id, CertificationCommand("PMP", "PMI", null, LocalDate.now().minusYears(1), LocalDate.now().plusDays(3)))
         assertEquals(1, svc.education(e.id).size)
+        svc.addCompetency(e.id, CompetencyCommand("SQL", CompetencyCategory.TECHNICAL, 2, CompetencySource.SELF, LocalDate.now().minusYears(1), null))
+        svc.addCompetency(e.id, CompetencyCommand("sql", CompetencyCategory.TECHNICAL, 5, CompetencySource.HR, LocalDate.now(), null))
+        assertEquals(listOf(5), svc.findByCompetency("Sql", 4).map { it.level })
+        assertTrue(svc.findByCompetency("SQL", 4).all { it.employeeId == e.id })
+        svc.addExperience(e.id, ExperienceCommand("Banco X", "Analista", LocalDate.of(2015, 1, 1), LocalDate.of(2020, 1, 1), "desc"))
+        assertEquals("Banco X", svc.experience(e.id).single().company)
         assertEquals(listOf("PMP"), svc.expiringCertifications(7).map { it.name })
 
         svc.setBankAccount(e.id, BankAccountCommand("Banco Guayaquil", BankAccountType.SAVINGS, "0011223344", "Ana Paz"))

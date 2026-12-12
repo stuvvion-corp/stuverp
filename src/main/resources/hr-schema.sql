@@ -230,3 +230,37 @@ CREATE TABLE IF NOT EXISTS hr_employee_document_versions (
     uploaded_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
     CONSTRAINT ux_hr_doc_version UNIQUE (document_id, version)
 );
+
+-- =====================================================================
+-- Competencias y experiencia laboral previa (sección 4.3).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_employee_competencies (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    name         VARCHAR(120)  NOT NULL,
+    category     VARCHAR(20)   NOT NULL,
+    level        SMALLINT      NOT NULL,
+    source       VARCHAR(20)   NOT NULL,
+    assessed_on  DATE          NOT NULL,
+    notes        TEXT,
+    created_by   UUID          NOT NULL,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_comp_level CHECK (level BETWEEN 1 AND 5)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_comp_employee ON hr_employee_competencies (tenant_id, employee_id);
+CREATE INDEX IF NOT EXISTS ix_hr_comp_name ON hr_employee_competencies (tenant_id, lower(name));
+
+CREATE TABLE IF NOT EXISTS hr_employee_experience (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    company      VARCHAR(200)  NOT NULL,
+    job_title    VARCHAR(150)  NOT NULL,
+    start_date   DATE          NOT NULL,
+    end_date     DATE,
+    description  TEXT,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_exp_dates CHECK (end_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_exp_employee ON hr_employee_experience (tenant_id, employee_id);

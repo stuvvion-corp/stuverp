@@ -103,4 +103,68 @@ class R2dbcEmployeeProfileAdapter(@Qualifier("writeDatabaseClient") private val 
         r.string("account_number_enc"), r.string("account_last4"), r.string("holder_name"), r.bool("active"), r.uuid("created_by"),
         r.instant("created_at"), r.get("deactivated_at", OffsetDateTime::class.java)?.toInstant(),
     )
+
+    // ---------------- Competencias ----------------
+
+    override suspend fun competencies(tenantId: UUID, employeeId: UUID): List<Competency> =
+        db.sql("SELECT * FROM hr_employee_competencies WHERE tenant_id = :t AND employee_id = :e ORDER BY name, assessed_on DESC")
+            .bind("t", tenantId).bind("e", employeeId).map(::toCompetency).flow().toList()
+
+    override suspend fun insertCompetency(c: Competency) {
+        db.sql(
+            """INSERT INTO hr_employee_competencies (id, tenant_id, employee_id, name, category, level, source, assessed_on, notes, created_by, created_at)
+               VALUES (:id, :t, :e, :name, :cat, :level, :src, :on, :notes, :by, :at)"""
+        ).bind("id", c.id).bind("t", c.tenantId).bind("e", c.employeeId).bind("name", c.name).bind("cat", c.category.name)
+            .bind("level", c.level.toShort()).bind("src", c.source.name).bind("on", c.assessedOn)
+            .bindOrNull("notes", c.notes, String::class.java).bind("by", c.createdBy).bind("at", c.createdAt.toOffset())
+            .fetch().awaitRowsUpdated()
+    }
+
+    override suspend fun deleteCompetency(tenantId: UUID, employeeId: UUID, id: UUID): Competency? =
+        db.sql("DELETE FROM hr_employee_competencies WHERE tenant_id = :t AND employee_id = :e AND id = :id RETURNING *")
+            .bind("t", tenantId).bind("e", employeeId).bind("id", id).map(::toCompetency).awaitOneOrNull()
+
+    override suspend fun findByCompetency(tenantId: UUID, name: String, minLevel: Int): List<CompetencyMatch> =
+        db.sql(
+            """SELECT * FROM (
+                   SELECT DISTINCT ON (c.employee_id) c.employee_id, e.first_name, e.last_name, c.name, c.level, c.assessed_on
+                   FROM hr_employee_competencies c JOIN employees e ON e.id = c.employee_id AND e.tenant_id = c.tenant_id
+                   WHERE c.tenant_id = :t AND lower(c.name) = lower(:name) AND e.status <> 'TERMINATED'
+                   ORDER BY c.employee_id, c.assessed_on DESC, c.created_at DESC
+               ) latest WHERE level >= :min ORDER BY level DESC, last_name, first_name"""
+        ).bind("t", tenantId).bind("name", name).bind("min", minLevel)
+            .map { r -> CompetencyMatch(r.uuid("employee_id"), r.string("first_name"), r.string("last_name"), r.string("name"),
+                r.get("level", java.lang.Short::class.java)!!.toInt(), r.get("assessed_on", LocalDate::class.java)!!) }
+            .flow().toList()
+
+    private fun toCompetency(r: Readable) = Competency(
+        r.uuid("id"), r.uuid("tenant_id"), r.uuid("employee_id"), r.string("name"), CompetencyCategory.valueOf(r.string("category")),
+        r.get("level", java.lang.Short::class.java)!!.toInt(), CompetencySource.valueOf(r.string("source")),
+        r.get("assessed_on", LocalDate::class.java)!!, r.stringOrNull("notes"), r.uuid("created_by"), r.instant("created_at"),
+    )
+
+    // ---------------- Experiencia previa ----------------
+
+    override suspend fun experience(tenantId: UUID, employeeId: UUID): List<WorkExperience> =
+        db.sql("SELECT * FROM hr_employee_experience WHERE tenant_id = :t AND employee_id = :e ORDER BY start_date DESC")
+            .bind("t", tenantId).bind("e", employeeId).map(::toExperience).flow().toList()
+
+    override suspend fun insertExperience(e: WorkExperience) {
+        db.sql(
+            """INSERT INTO hr_employee_experience (id, tenant_id, employee_id, company, job_title, start_date, end_date, description, created_at)
+               VALUES (:id, :t, :e, :company, :title, :start, :end, :descr, :at)"""
+        ).bind("id", e.id).bind("t", e.tenantId).bind("e", e.employeeId).bind("company", e.company).bind("title", e.jobTitle)
+            .bind("start", e.startDate).bindOrNull("end", e.endDate, LocalDate::class.java)
+            .bindOrNull("descr", e.description, String::class.java).bind("at", e.createdAt.toOffset())
+            .fetch().awaitRowsUpdated()
+    }
+
+    override suspend fun deleteExperience(tenantId: UUID, employeeId: UUID, id: UUID): WorkExperience? =
+        db.sql("DELETE FROM hr_employee_experience WHERE tenant_id = :t AND employee_id = :e AND id = :id RETURNING *")
+            .bind("t", tenantId).bind("e", employeeId).bind("id", id).map(::toExperience).awaitOneOrNull()
+
+    private fun toExperience(r: Readable) = WorkExperience(
+        r.uuid("id"), r.uuid("tenant_id"), r.uuid("employee_id"), r.string("company"), r.string("job_title"),
+        r.get("start_date", LocalDate::class.java)!!, r.get("end_date", LocalDate::class.java), r.stringOrNull("description"), r.instant("created_at"),
+    )
 }

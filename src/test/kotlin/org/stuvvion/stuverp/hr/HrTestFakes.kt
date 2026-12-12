@@ -162,6 +162,22 @@ class InMemoryProfile : EmployeeProfileRepositoryPort {
         val i = banks.indexOfFirst { it.id == id && it.tenantId == tenantId && it.active }
         check(i >= 0); banks[i] = banks[i].copy(active = false, deactivatedAt = at)
     }
+    val comps = mutableListOf<Competency>()
+    val exp = mutableListOf<WorkExperience>()
+    var employeesForSearch: InMemoryEmployeeFile? = null
+    override suspend fun competencies(tenantId: UUID, employeeId: UUID) = comps.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun insertCompetency(c: Competency) { comps += c }
+    override suspend fun deleteCompetency(tenantId: UUID, employeeId: UUID, id: UUID) =
+        comps.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.id == id }?.also { comps.remove(it) }
+    override suspend fun findByCompetency(tenantId: UUID, name: String, minLevel: Int) =
+        comps.filter { it.tenantId == tenantId && it.name.equals(name, ignoreCase = true) }
+            .groupBy { it.employeeId }.mapNotNull { (_, l) -> l.maxByOrNull { it.assessedOn } }
+            .filter { it.level >= minLevel }
+            .map { c -> employeesForSearch!!.employees[c.employeeId]!!.let { CompetencyMatch(c.employeeId, it.firstName, it.lastName, c.name, c.level, c.assessedOn) } }
+    override suspend fun experience(tenantId: UUID, employeeId: UUID) = exp.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun insertExperience(e: WorkExperience) { exp += e }
+    override suspend fun deleteExperience(tenantId: UUID, employeeId: UUID, id: UUID) =
+        exp.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.id == id }?.also { exp.remove(it) }
 }
 
 const val TEST_HR_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes, solo tests
