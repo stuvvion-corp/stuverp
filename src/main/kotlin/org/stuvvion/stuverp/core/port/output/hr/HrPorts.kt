@@ -26,6 +26,7 @@ import org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord
 import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.payroll.*
 import org.stuvvion.stuverp.core.model.hr.offboarding.*
+import org.stuvvion.stuverp.core.model.hr.contract.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -268,4 +269,37 @@ interface HrOffboardingRepositoryPort {
     suspend fun settlement(tenantId: UUID, separationId: UUID): Settlement?
     /** Inserta (expectedVersion null) o reemplaza con bloqueo optimista; false en conflicto. */
     suspend fun saveSettlement(s: Settlement, expectedVersion: Long?): Boolean
+}
+
+interface HrContractRepositoryPort {
+    suspend fun findTemplate(tenantId: UUID, id: UUID): DocumentTemplate?
+    suspend fun latestTemplate(tenantId: UUID, code: String): DocumentTemplate?
+    suspend fun listTemplates(tenantId: UUID, includeInactive: Boolean): List<DocumentTemplate>
+    suspend fun insertTemplate(t: DocumentTemplate)
+    suspend fun setTemplateActive(tenantId: UUID, code: String, active: Boolean): Int
+
+    suspend fun findContract(tenantId: UUID, id: UUID): Contract?
+    suspend fun contractsByEmployee(tenantId: UUID, employeeId: UUID): List<Contract>
+    suspend fun contractsEndingBetween(tenantId: UUID, from: LocalDate, to: LocalDate): List<Contract>
+    suspend fun insertContract(c: Contract)
+    suspend fun updateContract(c: Contract, expectedVersion: Long): Contract?
+
+    suspend fun findRequest(tenantId: UUID, id: UUID): SignatureRequest?
+    suspend fun openRequestForDocument(tenantId: UUID, documentId: UUID): SignatureRequest?
+    suspend fun requestsByEmployee(tenantId: UUID, employeeId: UUID): List<SignatureRequest>
+    suspend fun insertRequest(r: SignatureRequest)
+    suspend fun updateRequest(r: SignatureRequest, expectedVersion: Long): SignatureRequest?
+    suspend fun signers(tenantId: UUID, requestId: UUID): List<Signer>
+    suspend fun insertSigner(s: Signer)
+    suspend fun updateSigner(s: Signer)
+}
+
+/** Convierte XHTML en PDF sin cargar recursos externos. */
+interface PdfRendererPort {
+    fun render(xhtml: String): ByteArray
+}
+
+/** Verificación criptográfica de firmas PDF (PAdES/CMS) contra las CA de confianza configuradas. */
+interface PdfSignatureVerifierPort {
+    fun verify(pdf: ByteArray): PdfVerification
 }

@@ -19,6 +19,8 @@ enum class HrPermission {
     PAYROLL_READ, PAYROLL_WRITE, PAYROLL_APPROVE,
     /** Desvinculación: consultar procesos; registrar y gestionar checklist/liquidación; aprobar la salida. */
     OFFBOARDING_READ, OFFBOARDING_WRITE, OFFBOARDING_APPROVE,
+    /** Contratos y documentos generados: plantillas, generación, solicitudes de firma y carga de firmados. */
+    CONTRACT_READ, CONTRACT_WRITE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -36,6 +38,7 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.LEAVE_READ, HrPermission.LEAVE_WRITE, HrPermission.LEAVE_APPROVE,
             HrPermission.PAYROLL_READ, HrPermission.PAYROLL_WRITE,
             HrPermission.OFFBOARDING_READ, HrPermission.OFFBOARDING_WRITE,
+            HrPermission.CONTRACT_READ, HrPermission.CONTRACT_WRITE,
         )
     ),
     HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),

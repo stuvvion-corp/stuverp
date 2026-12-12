@@ -29,7 +29,7 @@ class EmployeeDocumentController(private val service: EmployeeDocumentService) {
         @RequestParam title: String,
         @RequestParam(required = false) note: String?,
         @RequestPart("file") file: FilePart,
-    ) = service.upload(employeeId, category, title, read(file), note).let { (doc, version) -> mapOf("document" to doc, "version" to version.view()) }
+    ) = service.upload(employeeId, category, title, readUpload(file), note).let { (doc, version) -> mapOf("document" to doc, "version" to version.view()) }
 
     @PostMapping("/{documentId}/versions", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE]) @ResponseStatus(HttpStatus.CREATED)
     suspend fun addVersion(
@@ -38,7 +38,7 @@ class EmployeeDocumentController(private val service: EmployeeDocumentService) {
         @RequestParam expectedVersion: Int,
         @RequestParam(required = false) note: String?,
         @RequestPart("file") file: FilePart,
-    ) = service.addVersion(employeeId, documentId, expectedVersion, read(file), note).view()
+    ) = service.addVersion(employeeId, documentId, expectedVersion, readUpload(file), note).view()
 
     @GetMapping
     suspend fun list(@PathVariable employeeId: UUID, @RequestParam(defaultValue = "false") includeArchived: Boolean) =
@@ -69,17 +69,18 @@ class EmployeeDocumentController(private val service: EmployeeDocumentService) {
 
     @PostMapping("/{documentId}/restore")
     suspend fun restore(@PathVariable employeeId: UUID, @PathVariable documentId: UUID) = service.setArchived(employeeId, documentId, false)
+}
 
-    private suspend fun read(file: FilePart): UploadedFile {
-        val bytes = try {
-            DataBufferUtils.join(file.content(), EmployeeDocumentService.MAX_BYTES + 1).awaitSingle().let { buf ->
-                ByteArray(buf.readableByteCount()).also { buf.read(it); DataBufferUtils.release(buf) }
-            }
-        } catch (e: DataBufferLimitException) {
-            throw HrValidationException("El archivo supera ${EmployeeDocumentService.MAX_BYTES / 1024 / 1024} MB")
+/** Lee un multipart con límite de tamaño del expediente. */
+internal suspend fun readUpload(file: FilePart): UploadedFile {
+    val bytes = try {
+        DataBufferUtils.join(file.content(), EmployeeDocumentService.MAX_BYTES + 1).awaitSingle().let { buf ->
+            ByteArray(buf.readableByteCount()).also { buf.read(it); DataBufferUtils.release(buf) }
         }
-        return UploadedFile(file.filename(), file.headers().contentType?.toString(), bytes)
+    } catch (e: DataBufferLimitException) {
+        throw HrValidationException("El archivo supera ${EmployeeDocumentService.MAX_BYTES / 1024 / 1024} MB")
     }
+    return UploadedFile(file.filename(), file.headers().contentType?.toString(), bytes)
 }
 
 /** Vista pública de una versión: sin la clave interna de almacenamiento. */

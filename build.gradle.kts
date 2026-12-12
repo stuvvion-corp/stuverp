@@ -66,6 +66,9 @@ dependencies {
     implementation("org.postgresql:r2dbc-postgresql:1.1.2.RELEASE")
     implementation(platform("software.amazon.awssdk:bom:2.60.4"))
     implementation("software.amazon.awssdk:s3") // documentos del expediente (RR. HH.)
+    // RR. HH.: generación de PDF desde plantillas XHTML y verificación de firmas PAdES/CMS.
+    implementation("io.github.openhtmltopdf:openhtmltopdf-pdfbox:1.2.5")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.81")
     implementation("io.konform:konform-jvm:0.11.1")
     implementation("io.konform:konform:0.11.1")
     implementation("tools.jackson.module:jackson-module-kotlin")
