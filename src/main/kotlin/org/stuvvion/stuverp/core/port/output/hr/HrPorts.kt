@@ -11,6 +11,9 @@ import org.stuvvion.stuverp.core.model.hr.employee.BankAccount
 import org.stuvvion.stuverp.core.model.hr.employee.DocumentVersion
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeDocument
 import org.stuvvion.stuverp.core.model.hr.employee.Certification
+import org.stuvvion.stuverp.core.model.hr.employee.Competency
+import org.stuvvion.stuverp.core.model.hr.employee.CompetencyMatch
+import org.stuvvion.stuverp.core.model.hr.employee.WorkExperience
 import org.stuvvion.stuverp.core.model.hr.employee.Education
 import org.stuvvion.stuverp.core.model.hr.employee.EmergencyContact
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeAssignment
@@ -110,6 +113,16 @@ interface EmployeeProfileRepositoryPort {
     suspend fun activeBankAccount(tenantId: UUID, employeeId: UUID): BankAccount?
     suspend fun insertBankAccount(a: BankAccount)
     suspend fun deactivateBankAccount(tenantId: UUID, id: UUID, at: Instant)
+
+    suspend fun competencies(tenantId: UUID, employeeId: UUID): List<Competency>
+    suspend fun insertCompetency(c: Competency)
+    suspend fun deleteCompetency(tenantId: UUID, employeeId: UUID, id: UUID): Competency?
+    /** Última valoración por (colaborador, competencia) con nivel ≥ [minLevel], de colaboradores no desvinculados. */
+    suspend fun findByCompetency(tenantId: UUID, name: String, minLevel: Int): List<CompetencyMatch>
+
+    suspend fun experience(tenantId: UUID, employeeId: UUID): List<WorkExperience>
+    suspend fun insertExperience(e: WorkExperience)
+    suspend fun deleteExperience(tenantId: UUID, employeeId: UUID, id: UUID): WorkExperience?
 }
 
 /** Cifrado de campos sensibles con autenticación (AEAD). [context] se liga al texto cifrado: no se puede mover a otro registro. */

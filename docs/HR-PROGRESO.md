@@ -23,12 +23,13 @@ Especificación: `prompt_maestro_erp_facturacion_rrhh_ia.md` §4. Hallazgos téc
 | 2 | Expediente: identificación EC (cédula módulo 10 / pasaporte), datos personales/contacto, estado (ACTIVE/SUSPENDED), alta con cargo/unidad/jefe, cambios con vigencia (historial de cargos y salarial), control de vacantes por headcount, contactos de emergencia; ERP-F-20 corregido | Hecho |
 | 3 | Datos bancarios (AES-256-GCM, revelado auditado, solo HR_ADMIN/OWNER), formación, certificaciones con reporte de vencimientos | Hecho |
 | 4 | Documentos del expediente: versiones inmutables, SHA-256 verificado en cada descarga, S3 (SSE), tipos PDF/PNG/JPEG validados por firma, máx. 10 MB, categorías confidenciales (MEDICAL/DISCIPLINARY), archivo en vez de borrado | Hecho |
-| 5 | Competencias y experiencia previa | Siguiente |
-| 4+ | Asistencia (ERP-F-21); nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
+| 5 | Competencias (nivel 1–5, origen, histórico; búsqueda de talento por nivel mínimo) y experiencia laboral previa | Hecho |
+| 6 | Asistencia (§4.5): horarios, marcaciones con tenant (ERP-F-21), permisos/vacaciones con aprobación | Siguiente |
+| 7+ | Nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
 
 ## API (base `/api/v1/hr`)
 `GET /me/access` · `GET|POST /access/grants` · `DELETE /access/grants/{userId}/{role}` · `GET /audit?entityType&entityId&from&to&limit`
-`/employees` (POST alta, GET `?status&orgUnitId&positionId&search&limit&offset`, GET `/{id}`, PUT `/{id}/personal`, GET|POST `/{id}/assignments`, POST `/{id}/status`, GET|POST|DELETE `/{id}/emergency-contacts`, GET|POST|DELETE `/{id}/education` y `/{id}/certifications`, GET `/{id}/bank-accounts`, PUT `/{id}/bank-account`, POST `/{id}/bank-account/reveal`) · `GET /certifications/expiring?days` · `/employees/{id}/documents` (POST multipart `file` + `category`,`title`; GET; `/{docId}/versions` GET/POST multipart con `expectedVersion`; `/{docId}/content?version`; `/{docId}/archive|restore`) ·
+`/employees` (POST alta, GET `?status&orgUnitId&positionId&search&limit&offset`, GET `/{id}`, PUT `/{id}/personal`, GET|POST `/{id}/assignments`, POST `/{id}/status`, GET|POST|DELETE `/{id}/emergency-contacts`, GET|POST|DELETE `/{id}/education` y `/{id}/certifications`, GET `/{id}/bank-accounts`, PUT `/{id}/bank-account`, POST `/{id}/bank-account/reveal`) · `GET /certifications/expiring?days` · `/employees/{id}/competencies` y `/{id}/experience` (GET/POST/DELETE) · `GET /competencies/search?name&minLevel` · `/employees/{id}/documents` (POST multipart `file` + `category`,`title`; GET; `/{docId}/versions` GET/POST multipart con `expectedVersion`; `/{docId}/content?version`; `/{docId}/archive|restore`) ·
 `/org/units` · `/org/cost-centers` · `/org/positions` (POST crear, GET listar `?includeInactive`, GET/PUT `/{id}` con `version`, POST `/{id}/activate|deactivate` `{version}`) · `GET /org/chart`
 
 ## Pruebas

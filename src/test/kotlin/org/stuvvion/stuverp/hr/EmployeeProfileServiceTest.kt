@@ -117,4 +117,34 @@ class EmployeeProfileServiceTest {
         file.employees[employee] = file.employees[employee]!!.copy(status = EmployeeStatus.TERMINATED)
         assertThrows<HrConflictException> { service.setBankAccount(employee, account) }
     }
+
+    @Test
+    fun `competencias con historial y busqueda de talento`() = runTest {
+        profile.employeesForSearch = file
+        val today = LocalDate.now()
+        service.addCompetency(employee, CompetencyCommand("Kotlin", CompetencyCategory.TECHNICAL, 2, CompetencySource.SELF, today.minusYears(1), null))
+        service.addCompetency(employee, CompetencyCommand("  kotlin ", CompetencyCategory.TECHNICAL, 4, CompetencySource.HR, today, "Evaluado por líder técnico"))
+        assertEquals(2, service.competencies(employee).size)
+        assertEquals(listOf(4), service.findByCompetency("KOTLIN", 3).map { it.level })
+        assertTrue(service.findByCompetency("kotlin", 5).isEmpty())
+        assertThrows<HrValidationException> { service.addCompetency(employee, CompetencyCommand("X", CompetencyCategory.OTHER, 6, CompetencySource.HR, today, null)) }
+        assertThrows<HrValidationException> { service.addCompetency(employee, CompetencyCommand("X", CompetencyCategory.OTHER, 3, CompetencySource.HR, today.plusDays(1), null)) }
+        val c = service.competencies(employee).first()
+        service.removeCompetency(employee, c.id)
+        assertThrows<HrNotFoundException> { service.removeCompetency(employee, c.id) }
+        actAs(HrRole.HR_ANALYST)
+        assertEquals(1, service.competencies(employee).size)
+        assertThrows<HrForbiddenException> { service.addCompetency(employee, CompetencyCommand("Y", CompetencyCategory.OTHER, 3, CompetencySource.HR, today, null)) }
+    }
+
+    @Test
+    fun `experiencia laboral previa`() = runTest {
+        val e = service.addExperience(employee, ExperienceCommand("Banco X", "Analista", LocalDate.of(2015, 1, 1), LocalDate.of(2020, 12, 31), null))
+        assertThrows<HrValidationException> { service.addExperience(employee, ExperienceCommand("A", "B", LocalDate.of(2020, 1, 1), LocalDate.of(2019, 1, 1), null)) }
+        assertThrows<HrValidationException> { service.addExperience(employee, ExperienceCommand("A", "B", LocalDate.now().plusDays(3), null, null)) }
+        assertEquals(1, service.experience(employee).size)
+        service.removeExperience(employee, e.id)
+        assertTrue(service.experience(employee).isEmpty())
+        assertEquals(listOf("EXPERIENCE_ADDED", "EXPERIENCE_REMOVED"), audit.events.takeLast(2).map { it.action })
+    }
 }

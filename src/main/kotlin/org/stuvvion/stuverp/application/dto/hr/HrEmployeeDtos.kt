@@ -85,3 +85,18 @@ data class BankAccountRequest(
     /** Nunca imprimir el número en logs. */
     override fun toString() = "BankAccountRequest(bankName=$bankName, accountType=$accountType, accountNumber=****, holderName=$holderName)"
 }
+
+data class CompetencyRequest(
+    val name: String,
+    val category: org.stuvvion.stuverp.core.model.hr.employee.CompetencyCategory,
+    val level: Int,
+    val source: org.stuvvion.stuverp.core.model.hr.employee.CompetencySource,
+    val assessedOn: LocalDate,
+    val notes: String? = null,
+) {
+    fun toCommand() = org.stuvvion.stuverp.core.service.hr.employee.CompetencyCommand(name, category, level, source, assessedOn, notes)
+}
+
+data class ExperienceRequest(val company: String, val jobTitle: String, val startDate: LocalDate, val endDate: LocalDate? = null, val description: String? = null) {
+    fun toCommand() = org.stuvvion.stuverp.core.service.hr.employee.ExperienceCommand(company, jobTitle, startDate, endDate, description)
+}
