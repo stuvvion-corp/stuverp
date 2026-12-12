@@ -153,4 +153,19 @@ class R2dbcEmployeeFileAdapter(@Qualifier("writeDatabaseClient") private val db:
         r.uuid("id"), r.uuid("tenant_id"), r.uuid("employee_id"), r.string("full_name"), r.string("relationship"),
         r.string("phone"), r.stringOrNull("email"), r.bool("is_primary"), r.instant("created_at"),
     )
+
+    // ---------------- Vínculo con usuario ----------------
+
+    override suspend fun findIdByUser(tenantId: UUID, userId: UUID): UUID? =
+        db.sql("SELECT id FROM employees WHERE tenant_id = :t AND user_id = :u").bind("t", tenantId).bind("u", userId)
+            .map { r -> r.uuid("id") }.awaitOneOrNull()
+
+    override suspend fun userOf(tenantId: UUID, employeeId: UUID): UUID? =
+        db.sql("SELECT user_id FROM employees WHERE tenant_id = :t AND id = :id").bind("t", tenantId).bind("id", employeeId)
+            .map { r -> java.util.Optional.ofNullable(r.uuidOrNull("user_id")) }.awaitOneOrNull()?.orElse(null)
+
+    override suspend fun setUser(tenantId: UUID, employeeId: UUID, userId: UUID?) {
+        db.sql("UPDATE employees SET user_id = :u, updated_at = NOW() WHERE tenant_id = :t AND id = :id")
+            .bindOrNull("u", userId, UUID::class.java).bind("t", tenantId).bind("id", employeeId).fetch().awaitRowsUpdated()
+    }
 }

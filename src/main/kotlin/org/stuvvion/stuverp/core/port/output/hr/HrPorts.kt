@@ -7,6 +7,10 @@ import org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant
 import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
+import org.stuvvion.stuverp.core.model.hr.attendance.EmployeeSchedule
+import org.stuvvion.stuverp.core.model.hr.attendance.Holiday
+import org.stuvvion.stuverp.core.model.hr.attendance.Punch
+import org.stuvvion.stuverp.core.model.hr.attendance.WorkSchedule
 import org.stuvvion.stuverp.core.model.hr.employee.BankAccount
 import org.stuvvion.stuverp.core.model.hr.employee.DocumentVersion
 import org.stuvvion.stuverp.core.model.hr.employee.EmployeeDocument
@@ -96,6 +100,11 @@ interface EmployeeFileRepositoryPort {
     suspend fun contacts(tenantId: UUID, employeeId: UUID): List<EmergencyContact>
     suspend fun insertContact(contact: EmergencyContact)
     suspend fun deleteContact(tenantId: UUID, employeeId: UUID, contactId: UUID): EmergencyContact?
+
+    /** Vínculo con el usuario de Management (autoservicio). */
+    suspend fun findIdByUser(tenantId: UUID, userId: UUID): UUID?
+    suspend fun userOf(tenantId: UUID, employeeId: UUID): UUID?
+    suspend fun setUser(tenantId: UUID, employeeId: UUID, userId: UUID?)
 }
 
 interface EmployeeProfileRepositoryPort {
@@ -148,4 +157,29 @@ interface DocumentStoragePort {
     suspend fun put(key: String, contentType: String, bytes: ByteArray, sha256Hex: String)
     suspend fun get(key: String): ByteArray
     suspend fun delete(key: String)
+}
+
+interface HrAttendanceRepositoryPort {
+    suspend fun findSchedule(tenantId: UUID, id: UUID): WorkSchedule?
+    suspend fun listSchedules(tenantId: UUID, includeInactive: Boolean): List<WorkSchedule>
+    suspend fun scheduleCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertSchedule(s: WorkSchedule)
+    /** Reemplaza los días; bloqueo optimista. */
+    suspend fun updateSchedule(s: WorkSchedule, expectedVersion: Long): WorkSchedule?
+    suspend fun countOpenAssignments(tenantId: UUID, scheduleId: UUID): Int
+
+    suspend fun employeeSchedules(tenantId: UUID, employeeId: UUID): List<EmployeeSchedule>
+    suspend fun insertEmployeeSchedule(a: EmployeeSchedule)
+    suspend fun closeEmployeeSchedule(tenantId: UUID, id: UUID, effectiveTo: LocalDate)
+
+    suspend fun holidays(tenantId: UUID, from: LocalDate, to: LocalDate): List<Holiday>
+    suspend fun insertHoliday(h: Holiday)
+    suspend fun deleteHoliday(tenantId: UUID, id: UUID): Holiday?
+
+    suspend fun punches(tenantId: UUID, employeeId: UUID, from: Instant, to: Instant): List<Punch>
+    suspend fun lastPunch(tenantId: UUID, employeeId: UUID): Punch?
+    suspend fun findPunch(tenantId: UUID, id: UUID): Punch?
+    /** false si ya existía (idempotencia por external_id). */
+    suspend fun insertPunch(p: Punch): Boolean
+    suspend fun voidPunch(tenantId: UUID, id: UUID, reason: String): Boolean
 }

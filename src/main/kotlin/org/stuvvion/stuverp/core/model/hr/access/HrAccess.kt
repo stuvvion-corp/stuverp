@@ -11,6 +11,8 @@ enum class HrPermission {
     AUDIT_READ,
     /** Datos bancarios: ver número completo / registrar cuenta. Solo HR_ADMIN y OWNER. */
     BANKING_READ, BANKING_WRITE,
+    /** Asistencia: jornadas, feriados, marcaciones de terceros y reportes. */
+    ATTENDANCE_READ, ATTENDANCE_WRITE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -24,10 +26,11 @@ enum class HrRole(val permissions: Set<HrPermission>) {
         setOf(
             HrPermission.ORG_READ, HrPermission.ORG_WRITE, HrPermission.EMPLOYEE_READ, HrPermission.EMPLOYEE_WRITE,
             HrPermission.COMPENSATION_READ, HrPermission.COMPENSATION_WRITE, HrPermission.AUDIT_READ,
+            HrPermission.ATTENDANCE_READ, HrPermission.ATTENDANCE_WRITE,
         )
     ),
-    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ)),
-    HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ)),
+    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ)),
+    HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ, HrPermission.ATTENDANCE_READ)),
 }
 
 /** Identidad autenticada (token de Management): `sub`, `org_id` y `role`. */

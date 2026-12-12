@@ -8,6 +8,7 @@ import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
 import org.stuvvion.stuverp.core.model.hr.employee.*
+import org.stuvvion.stuverp.core.model.hr.attendance.*
 import org.stuvvion.stuverp.core.port.output.hr.*
 import java.time.Instant
 import java.util.UUID
@@ -52,6 +53,14 @@ class InMemoryEmployeeFile : EmployeeFileRepositoryPort, HrEmployeeLookupPort {
     val employees = linkedMapOf<UUID, EmployeeRecord>()
     val assignments = mutableListOf<EmployeeAssignment>()
     val contacts = mutableListOf<EmergencyContact>()
+    val users = mutableMapOf<UUID, UUID>() // employeeId -> userId
+
+    override suspend fun findIdByUser(tenantId: UUID, userId: UUID) =
+        users.entries.firstOrNull { it.value == userId && employees[it.key]?.tenantId == tenantId }?.key
+    override suspend fun userOf(tenantId: UUID, employeeId: UUID) = users[employeeId]?.takeIf { employees[employeeId]?.tenantId == tenantId }
+    override suspend fun setUser(tenantId: UUID, employeeId: UUID, userId: UUID?) {
+        if (userId == null) users.remove(employeeId) else users[employeeId] = userId
+    }
 
     override suspend fun exists(tenantId: UUID, employeeId: UUID) = find(tenantId, employeeId) != null
     override suspend fun countCurrentInUnit(tenantId: UUID, unitId: UUID) =
@@ -215,3 +224,50 @@ class InMemoryDocuments : EmployeeDocumentRepositoryPort {
 }
 
 val PDF_BYTES = "%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF".toByteArray()
+
+class InMemoryAttendance : HrAttendanceRepositoryPort {
+    val schedules = linkedMapOf<UUID, WorkSchedule>()
+    val assignments = mutableListOf<EmployeeSchedule>()
+    val holidays = mutableListOf<Holiday>()
+    val punches = mutableListOf<Punch>()
+
+    override suspend fun findSchedule(tenantId: UUID, id: UUID) = schedules[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun listSchedules(tenantId: UUID, includeInactive: Boolean) =
+        schedules.values.filter { it.tenantId == tenantId && (includeInactive || it.active) }
+    override suspend fun scheduleCodeExists(tenantId: UUID, code: String, excludeId: UUID?) =
+        schedules.values.any { it.tenantId == tenantId && it.code == code && it.id != excludeId }
+    override suspend fun insertSchedule(s: WorkSchedule) { schedules[s.id] = s }
+    override suspend fun updateSchedule(s: WorkSchedule, expectedVersion: Long): WorkSchedule? {
+        val cur = findSchedule(s.tenantId, s.id) ?: return null
+        if (cur.version != expectedVersion) return null
+        return s.copy(version = expectedVersion + 1).also { schedules[it.id] = it }
+    }
+    override suspend fun countOpenAssignments(tenantId: UUID, scheduleId: UUID) =
+        assignments.count { it.tenantId == tenantId && it.scheduleId == scheduleId && it.effectiveTo == null }
+    override suspend fun employeeSchedules(tenantId: UUID, employeeId: UUID) =
+        assignments.filter { it.tenantId == tenantId && it.employeeId == employeeId }.sortedByDescending { it.effectiveFrom }
+    override suspend fun insertEmployeeSchedule(a: EmployeeSchedule) { assignments += a }
+    override suspend fun closeEmployeeSchedule(tenantId: UUID, id: UUID, effectiveTo: java.time.LocalDate) {
+        val i = assignments.indexOfFirst { it.id == id && it.tenantId == tenantId }
+        assignments[i] = assignments[i].copy(effectiveTo = effectiveTo)
+    }
+    override suspend fun holidays(tenantId: UUID, from: java.time.LocalDate, to: java.time.LocalDate) =
+        holidays.filter { it.tenantId == tenantId && !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
+    override suspend fun insertHoliday(h: Holiday) { holidays += h }
+    override suspend fun deleteHoliday(tenantId: UUID, id: UUID): Holiday? =
+        holidays.firstOrNull { it.tenantId == tenantId && it.id == id }?.also { holidays.remove(it) }
+    override suspend fun punches(tenantId: UUID, employeeId: UUID, from: Instant, to: Instant) =
+        punches.filter { it.tenantId == tenantId && it.employeeId == employeeId && !it.at.isBefore(from) && it.at.isBefore(to) }.sortedBy { it.at }
+    override suspend fun lastPunch(tenantId: UUID, employeeId: UUID) =
+        punches.filter { it.tenantId == tenantId && it.employeeId == employeeId && !it.voided }.maxByOrNull { it.at }
+    override suspend fun findPunch(tenantId: UUID, id: UUID) = punches.firstOrNull { it.tenantId == tenantId && it.id == id }
+    override suspend fun insertPunch(p: Punch): Boolean {
+        if (p.externalId != null && punches.any { it.tenantId == p.tenantId && it.source == p.source && it.externalId == p.externalId }) return false
+        punches += p; return true
+    }
+    override suspend fun voidPunch(tenantId: UUID, id: UUID, reason: String): Boolean {
+        val i = punches.indexOfFirst { it.tenantId == tenantId && it.id == id && !it.voided }
+        if (i < 0) return false
+        punches[i] = punches[i].copy(voided = true, voidReason = reason); return true
+    }
+}
