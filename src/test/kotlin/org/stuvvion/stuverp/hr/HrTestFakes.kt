@@ -7,6 +7,7 @@ import org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant
 import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
+import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.port.output.hr.*
 import java.time.Instant
 import java.util.UUID
@@ -42,6 +43,52 @@ object DirectUnitOfWork : HrUnitOfWork {
 
 class FakeEmployees(val ids: MutableSet<Pair<UUID, UUID>> = mutableSetOf()) : HrEmployeeLookupPort {
     override suspend fun exists(tenantId: UUID, employeeId: UUID) = (tenantId to employeeId) in ids
+    override suspend fun countCurrentInUnit(tenantId: UUID, unitId: UUID) = 0
+    override suspend fun countCurrentInPosition(tenantId: UUID, positionId: UUID) = 0
+}
+
+/** Expediente en memoria; también responde las consultas de ocupación usadas por estructura organizacional. */
+class InMemoryEmployeeFile : EmployeeFileRepositoryPort, HrEmployeeLookupPort {
+    val employees = linkedMapOf<UUID, EmployeeRecord>()
+    val assignments = mutableListOf<EmployeeAssignment>()
+    val contacts = mutableListOf<EmergencyContact>()
+
+    override suspend fun exists(tenantId: UUID, employeeId: UUID) = find(tenantId, employeeId) != null
+    override suspend fun countCurrentInUnit(tenantId: UUID, unitId: UUID) =
+        employees.values.count { it.tenantId == tenantId && it.orgUnitId == unitId && it.status != EmployeeStatus.TERMINATED }
+    override suspend fun countCurrentInPosition(tenantId: UUID, positionId: UUID) =
+        employees.values.count { it.tenantId == tenantId && it.positionId == positionId && it.status != EmployeeStatus.TERMINATED }
+
+    override suspend fun find(tenantId: UUID, id: UUID) = employees[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun list(tenantId: UUID, filter: EmployeeFilter) = employees.values.filter {
+        it.tenantId == tenantId && (filter.status == null || it.status == filter.status) &&
+            (filter.orgUnitId == null || it.orgUnitId == filter.orgUnitId) && (filter.positionId == null || it.positionId == filter.positionId) &&
+            (filter.search == null || listOf(it.firstName, it.lastName, it.idNumber).any { f -> f.contains(filter.search, ignoreCase = true) })
+    }.drop(filter.offset).take(filter.limit)
+    override suspend fun idNumberExists(tenantId: UUID, idNumber: String, excludeId: UUID?) =
+        employees.values.any { it.tenantId == tenantId && it.idNumber == idNumber && it.id != excludeId }
+    override suspend fun insert(employee: EmployeeRecord) { employees[employee.id] = employee }
+    override suspend fun update(employee: EmployeeRecord, expectedVersion: Long): EmployeeRecord? {
+        val cur = find(employee.tenantId, employee.id) ?: return null
+        if (cur.version != expectedVersion) return null
+        return employee.copy(version = expectedVersion + 1).also { employees[it.id] = it }
+    }
+    override suspend fun currentAssignment(tenantId: UUID, employeeId: UUID) =
+        assignments.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.effectiveTo == null }
+    override suspend fun assignments(tenantId: UUID, employeeId: UUID) =
+        assignments.filter { it.tenantId == tenantId && it.employeeId == employeeId }.sortedByDescending { it.effectiveFrom }
+    override suspend fun insertAssignment(assignment: EmployeeAssignment) { assignments += assignment }
+    override suspend fun closeAssignment(tenantId: UUID, assignmentId: UUID, effectiveTo: java.time.LocalDate) {
+        val i = assignments.indexOfFirst { it.id == assignmentId && it.tenantId == tenantId && it.effectiveTo == null }
+        check(i >= 0)
+        assignments[i] = assignments[i].copy(effectiveTo = effectiveTo)
+    }
+    override suspend fun contacts(tenantId: UUID, employeeId: UUID) = contacts.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun insertContact(contact: EmergencyContact) { contacts += contact }
+    override suspend fun deleteContact(tenantId: UUID, employeeId: UUID, contactId: UUID): EmergencyContact? {
+        val c = contacts.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.id == contactId } ?: return null
+        contacts.remove(c); return c
+    }
 }
 
 class InMemoryOrgRepo : OrgStructureRepositoryPort {

@@ -85,3 +85,61 @@ CREATE TABLE IF NOT EXISTS hr_positions (
     CONSTRAINT ck_hr_positions_band CHECK (salary_min IS NULL OR salary_max IS NULL OR salary_min <= salary_max)
 );
 CREATE INDEX IF NOT EXISTS ix_hr_positions_unit ON hr_positions (tenant_id, org_unit_id);
+
+-- =====================================================================
+-- Expediente del colaborador (sección 4.3). Evoluciona la tabla heredada `employees` sin perder datos.
+-- =====================================================================
+-- El tenant lo define Management (org_id); la FK a la tabla local `tenants` impedía registrar empleados (ERP-F-20).
+ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_tenant_id_fkey;
+-- La identificación era única entre TODOS los tenants (fuga/colisión entre empresas); ahora es única por tenant.
+ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_tax_id_key;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_employees_tenant_tax ON employees (tenant_id, tax_id);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS id_type VARCHAR(10) NOT NULL DEFAULT 'CEDULA';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS personal_email VARCHAR(255);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS address TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS birth_date DATE;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS nationality VARCHAR(2);
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS status VARCHAR(12) NOT NULL DEFAULT 'ACTIVE';
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS position_id UUID;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS org_unit_id UUID;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS manager_id UUID;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS ix_employees_tenant_status ON employees (tenant_id, status);
+CREATE INDEX IF NOT EXISTS ix_employees_tenant_unit ON employees (tenant_id, org_unit_id);
+CREATE INDEX IF NOT EXISTS ix_employees_tenant_position ON employees (tenant_id, position_id);
+
+-- Historial de cargos, unidad, jefe y salario (vigencias). Una sola asignación abierta por colaborador.
+CREATE TABLE IF NOT EXISTS hr_employee_assignments (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    employee_id    UUID          NOT NULL REFERENCES employees(id),
+    position_id    UUID,
+    org_unit_id    UUID,
+    manager_id     UUID,
+    base_salary    NUMERIC(19,2) NOT NULL,
+    effective_from DATE          NOT NULL,
+    effective_to   DATE,
+    reason         VARCHAR(30)   NOT NULL,
+    notes          TEXT,
+    created_by     UUID          NOT NULL,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_assign_dates CHECK (effective_to IS NULL OR effective_to >= effective_from),
+    CONSTRAINT ck_hr_assign_salary CHECK (base_salary > 0)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_assign_open ON hr_employee_assignments (employee_id) WHERE effective_to IS NULL;
+CREATE INDEX IF NOT EXISTS ix_hr_assign_employee ON hr_employee_assignments (tenant_id, employee_id, effective_from DESC);
+
+CREATE TABLE IF NOT EXISTS hr_emergency_contacts (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    full_name    VARCHAR(150)  NOT NULL,
+    relationship VARCHAR(40)   NOT NULL,
+    phone        VARCHAR(30)   NOT NULL,
+    email        VARCHAR(255),
+    is_primary   BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_contacts_employee ON hr_emergency_contacts (tenant_id, employee_id);

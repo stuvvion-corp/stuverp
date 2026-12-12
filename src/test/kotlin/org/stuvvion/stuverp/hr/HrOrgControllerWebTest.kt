@@ -11,6 +11,8 @@ import org.springframework.web.server.WebFilter
 import org.stuvvion.stuverp.application.rest.hr.HrAccessController
 import org.stuvvion.stuverp.application.rest.hr.HrExceptionHandler
 import org.stuvvion.stuverp.application.rest.hr.HrOrgController
+import org.stuvvion.stuverp.application.rest.hr.EmployeeFileController
+import org.stuvvion.stuverp.core.service.hr.employee.EmployeeFileService
 import org.stuvvion.stuverp.core.service.hr.access.HrAccessService
 import org.stuvvion.stuverp.core.service.hr.access.HrAuditQueryService
 import org.stuvvion.stuverp.core.service.hr.org.OrgStructureService
@@ -25,13 +27,16 @@ class HrOrgControllerWebTest {
     private val grants = InMemoryGrants()
     private val audit = InMemoryAudit()
     private val access = HrAccessService(JwtCurrentPrincipalAdapter(), grants, audit, DirectUnitOfWork)
-    private val service = OrgStructureService(access, repo, FakeEmployees(), audit, DirectUnitOfWork)
+    private val file = InMemoryEmployeeFile()
+    private val service = OrgStructureService(access, repo, file, audit, DirectUnitOfWork)
+    private val employees = EmployeeFileService(access, file, repo, file, audit, DirectUnitOfWork)
 
     private fun client(role: String, org: UUID? = tenant, sub: String = UUID.randomUUID().toString()): WebTestClient {
         val claims = buildMap<String, Any> { put("sub", sub); put("role", role); org?.let { put("org_id", it.toString()) } }
         val jwt = Jwt("t", Instant.now(), Instant.now().plusSeconds(300), mapOf("alg" to "RS256"), claims)
         val auth = JwtAuthenticationToken(jwt, listOf(SimpleGrantedAuthority("ROLE_$role")), sub)
-        return WebTestClient.bindToController(HrOrgController(service), HrAccessController(access, HrAuditQueryService(access, audit)))
+        return WebTestClient.bindToController(HrOrgController(service), HrAccessController(access, HrAuditQueryService(access, audit)),
+            EmployeeFileController(employees))
             .controllerAdvice(HrExceptionHandler())
             .webFilter<WebTestClient.ControllerSpec>(WebFilter { ex, chain ->
                 chain.filter(ex).contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))
@@ -83,5 +88,28 @@ class HrOrgControllerWebTest {
             .bodyValue("""{"code":"CC1","name":"X"}""").exchange().expectStatus().isForbidden
         client("OWNER").delete().uri("/api/v1/hr/access/grants/$user/HR_ANALYST").exchange().expectStatus().isNoContent
         analyst.get().uri("/api/v1/hr/org/units").exchange().expectStatus().isForbidden
+    }
+
+    @Test
+    fun `alta de colaborador por HTTP y salario enmascarado para analista`() {
+        val owner = client("OWNER")
+        fun idOf(body: ByteArray?) = Regex("\"id\":\"([0-9a-f-]{36})\"").find(String(body!!))!!.groupValues[1]
+        val unit = idOf(owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"COMPANY","code":"ACME","name":"Acme"}""").exchange().expectBody().returnResult().responseBody)
+        val pos = idOf(owner.post().uri("/api/v1/hr/org/positions").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"orgUnitId":"$unit","code":"AN","title":"Analista"}""").exchange().expectStatus().isCreated.expectBody().returnResult().responseBody)
+        val hire = """{"personal":{"idType":"CEDULA","idNumber":"1710034065","firstName":"Ana","lastName":"Paz","birthDate":"1990-05-01"},
+            "hireDate":"2026-01-05","positionId":"$pos","baseSalary":900.00}"""
+        val emp = idOf(owner.post().uri("/api/v1/hr/employees").contentType(MediaType.APPLICATION_JSON).bodyValue(hire)
+            .exchange().expectStatus().isCreated.expectBody().jsonPath("$.hireDate").isEqualTo("2026-01-05")
+            .jsonPath("$.baseSalary").isEqualTo(900.0).returnResult().responseBody)
+        owner.post().uri("/api/v1/hr/employees").contentType(MediaType.APPLICATION_JSON).bodyValue(hire).exchange().expectStatus().isEqualTo(409)
+        val user = UUID.randomUUID()
+        owner.post().uri("/api/v1/hr/access/grants").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"userId":"$user","role":"HR_ANALYST"}""").exchange().expectStatus().isCreated
+        client("MEMBER", sub = user.toString()).get().uri("/api/v1/hr/employees/$emp").exchange().expectStatus().isOk
+            .expectBody().jsonPath("$.baseSalary").doesNotExist().jsonPath("$.idNumber").isEqualTo("1710034065")
+        owner.get().uri("/api/v1/hr/employees/$emp/assignments").exchange().expectStatus().isOk
+            .expectBody().jsonPath("$[0].reason").isEqualTo("HIRE")
     }
 }

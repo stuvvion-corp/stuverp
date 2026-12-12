@@ -25,6 +25,10 @@ import org.stuvvion.stuverp.core.service.hr.org.OrgStructureService
 import org.stuvvion.stuverp.core.service.hr.org.OrgUnitCommand
 import org.stuvvion.stuverp.core.service.hr.org.PositionCommand
 import org.stuvvion.stuverp.infrastructure.persistence.hr.*
+import org.stuvvion.stuverp.infrastructure.persistence.adapters.EmployeePersistenceAdapter
+import org.stuvvion.stuverp.core.model.hr.employee.*
+import org.stuvvion.stuverp.core.service.hr.employee.*
+import java.time.LocalDate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -73,6 +77,51 @@ class HrPersistenceIntegrationTest {
     private fun services(tenant: UUID, user: UUID = UUID.randomUUID(), role: String = "OWNER", auditPort: HrAuditPort = audit): OrgStructureService {
         val access = HrAccessService(FakePrincipal(AuthenticatedPrincipal(user, tenant, role)), grants, auditPort, uow)
         return OrgStructureService(access, repo, R2dbcHrEmployeeLookupAdapter(db), auditPort, uow)
+    }
+
+    private fun employeeService(tenant: UUID) = EmployeeFileService(
+        HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow),
+        R2dbcEmployeeFileAdapter(db), repo, R2dbcHrEmployeeLookupAdapter(db), audit, uow)
+
+    private fun personal(id: String) = EmployeePersonalData(IdType.CEDULA, id, "Ana", "Paz", "ana@acme.ec", null, "0991234567",
+        "Quito", LocalDate.of(1990, 1, 1), "EC")
+
+    @Test
+    fun `expediente completo en PostgreSQL y lectura heredada para nomina`() = runTest {
+        val tenant = UUID.randomUUID()
+        val org = services(tenant)
+        val c = org.createUnit(company("EMP"))
+        val p1 = org.createPosition(PositionCommand(c.id, "AN", "Analista", null, null, null, null, 2, null, null))
+        val p2 = org.createPosition(PositionCommand(c.id, "JF", "Jefe", null, null, null, null, 1, null, null))
+        val svc = employeeService(tenant)
+        val e = svc.hire(HireCommand(personal("1710034065"), LocalDate.of(2026, 1, 5), p1.id, null, BigDecimal("900"), "alta"))
+        val loaded = svc.get(e.id)
+        assertEquals(e.copy(updatedAt = loaded.updatedAt), loaded)
+        val moved = svc.reassign(e.id, 0, ReassignCommand(p2.id, null, BigDecimal("1500.50"), LocalDate.of(2026, 7, 1), AssignmentReason.PROMOTION, null))
+        assertEquals(1, moved.version)
+        val history = svc.history(e.id)
+        assertEquals(listOf(AssignmentReason.PROMOTION, AssignmentReason.HIRE), history.map { it.reason })
+        assertEquals(LocalDate.of(2026, 6, 30), history[1].effectiveTo)
+        assertThrows<HrConflictException> { svc.hire(HireCommand(personal("0912345675"), LocalDate.of(2026, 1, 5), p2.id, null, BigDecimal("900"), null)) }
+        val contact = svc.addContact(e.id, EmergencyContactCommand("Luis", "Hermano", "0990000000", null, true))
+        assertEquals(listOf(contact.id), svc.contacts(e.id).map { it.id })
+        assertEquals(listOf(e.id), svc.list(EmployeeFilter(search = "pAz")).map { it.id })
+        assertTrue(svc.list(EmployeeFilter(search = "%")).isEmpty())
+        // Cargo y unidad ocupados no se desactivan.
+        assertThrows<HrConflictException> { org.setPositionActive(p2.id, p2.version, false) }
+        // Nómina/asistencia leen el mismo registro (ERP-F-20).
+        val legacy = EmployeePersistenceAdapter(db).findById(e.id, tenant)!!
+        assertEquals("1710034065", legacy.rucOrCedula)
+        assertEquals(BigDecimal("1500.50"), legacy.baseSalary)
+        assertNull(EmployeePersistenceAdapter(db).findById(e.id, UUID.randomUUID()))
+        // Misma cédula en otro tenant es válida; una sola asignación abierta por colaborador (índice parcial).
+        val other = UUID.randomUUID()
+        val oc = services(other).createUnit(company("EMP"))
+        val op = services(other).createPosition(PositionCommand(oc.id, "AN", "Analista", null, null, null, null, 1, null, null))
+        employeeService(other).hire(HireCommand(personal("1710034065"), LocalDate.of(2026, 1, 5), op.id, null, BigDecimal("900"), null))
+        assertThrows<Exception> {
+            R2dbcEmployeeFileAdapter(db).insertAssignment(history[0].copy(id = UUID.randomUUID(), effectiveTo = null))
+        }
     }
 
     private fun company(code: String) = OrgUnitCommand(null, OrgUnitType.COMPANY, code, "Empresa $code", "desc", null, null)
