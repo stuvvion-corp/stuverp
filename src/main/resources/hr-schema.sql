@@ -264,3 +264,85 @@ CREATE TABLE IF NOT EXISTS hr_employee_experience (
     CONSTRAINT ck_hr_exp_dates CHECK (end_date IS NULL OR end_date >= start_date)
 );
 CREATE INDEX IF NOT EXISTS ix_hr_exp_employee ON hr_employee_experience (tenant_id, employee_id);
+
+-- =====================================================================
+-- Asistencia (sección 4.5). `attendance_records` heredada (sin tenant) queda sin uso.
+-- =====================================================================
+-- Vínculo colaborador ↔ usuario de Management (sub del JWT) para autoservicio (marcación propia).
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS user_id UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_employees_tenant_user ON employees (tenant_id, user_id) WHERE user_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS hr_work_schedules (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    code              VARCHAR(30)   NOT NULL,
+    name              VARCHAR(150)  NOT NULL,
+    time_zone         VARCHAR(60)   NOT NULL,
+    tolerance_minutes INTEGER       NOT NULL DEFAULT 0,
+    active            BOOLEAN       NOT NULL DEFAULT TRUE,
+    version           BIGINT        NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_schedules_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_hr_schedules_tol CHECK (tolerance_minutes BETWEEN 0 AND 240)
+);
+
+-- Un tramo por día de la semana (1 = lunes … 7 = domingo). end_time <= start_time ⇒ cruza medianoche.
+CREATE TABLE IF NOT EXISTS hr_work_schedule_days (
+    schedule_id   UUID     NOT NULL REFERENCES hr_work_schedules(id) ON DELETE CASCADE,
+    day_of_week   SMALLINT NOT NULL,
+    start_time    TIME     NOT NULL,
+    end_time      TIME     NOT NULL,
+    break_minutes INTEGER  NOT NULL DEFAULT 0,
+    PRIMARY KEY (schedule_id, day_of_week),
+    CONSTRAINT ck_hr_sched_day CHECK (day_of_week BETWEEN 1 AND 7),
+    CONSTRAINT ck_hr_sched_break CHECK (break_minutes >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS hr_employee_schedules (
+    id             UUID        PRIMARY KEY,
+    tenant_id      UUID        NOT NULL,
+    employee_id    UUID        NOT NULL REFERENCES employees(id),
+    schedule_id    UUID        NOT NULL REFERENCES hr_work_schedules(id),
+    effective_from DATE        NOT NULL,
+    effective_to   DATE,
+    created_by     UUID        NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_emp_sched_dates CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_emp_sched_open ON hr_employee_schedules (employee_id) WHERE effective_to IS NULL;
+CREATE INDEX IF NOT EXISTS ix_hr_emp_sched ON hr_employee_schedules (tenant_id, employee_id, effective_from);
+
+-- Feriados y días de descanso obligatorio por tenant: se cargan como datos (no en código).
+CREATE TABLE IF NOT EXISTS hr_holidays (
+    id         UUID         PRIMARY KEY,
+    tenant_id  UUID         NOT NULL,
+    holiday_on DATE         NOT NULL,
+    name       VARCHAR(150) NOT NULL,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_holidays UNIQUE (tenant_id, holiday_on)
+);
+
+-- Marcaciones inmutables. Las correcciones son nuevas marcaciones MANUAL con motivo (auditadas), o anulaciones.
+CREATE TABLE IF NOT EXISTS hr_attendance_punches (
+    id            UUID             PRIMARY KEY,
+    tenant_id     UUID             NOT NULL,
+    employee_id   UUID             NOT NULL REFERENCES employees(id),
+    punched_at    TIMESTAMPTZ      NOT NULL,
+    punch_type    VARCHAR(3)       NOT NULL,
+    source        VARCHAR(10)      NOT NULL,
+    external_id   VARCHAR(100),
+    latitude      DOUBLE PRECISION,
+    longitude     DOUBLE PRECISION,
+    ip_address    VARCHAR(45),
+    reason        TEXT,
+    recorded_by   UUID             NOT NULL,
+    voided        BOOLEAN          NOT NULL DEFAULT FALSE,
+    void_reason   TEXT,
+    created_at    TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_punch_type CHECK (punch_type IN ('IN','OUT')),
+    CONSTRAINT ck_hr_punch_source CHECK (source IN ('SELF','MANUAL','DEVICE'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_punch_emp_time ON hr_attendance_punches (tenant_id, employee_id, punched_at);
+-- Idempotencia para dispositivos/integraciones: el mismo external_id no se registra dos veces.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_punch_external ON hr_attendance_punches (tenant_id, source, external_id) WHERE external_id IS NOT NULL;

@@ -29,6 +29,12 @@ import org.stuvvion.stuverp.infrastructure.persistence.adapters.EmployeePersiste
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
+import org.stuvvion.stuverp.core.model.hr.attendance.DayStatus
+import org.stuvvion.stuverp.core.model.hr.attendance.PunchType
+import org.stuvvion.stuverp.core.model.hr.attendance.ScheduleDay
+import org.stuvvion.stuverp.core.service.hr.attendance.AttendanceService
+import org.stuvvion.stuverp.core.service.hr.attendance.DevicePunch
+import org.stuvvion.stuverp.core.service.hr.attendance.ScheduleCommand
 import org.stuvvion.stuverp.core.model.hr.employee.EducationLevel
 import org.stuvvion.stuverp.core.model.hr.employee.CompetencyCategory
 import org.stuvvion.stuverp.core.model.hr.employee.CompetencySource
@@ -294,4 +300,58 @@ class HrPersistenceIntegrationTest {
                 R2dbcEmployeeFileAdapter(db), R2dbcEmployeeDocumentAdapter(db), storage, audit, uow).download(e.id, doc.id, null)
         }
     }
+
+    @Test
+    fun `asistencia en PostgreSQL - jornadas, vinculo, marcaciones idempotentes y resumen`() = runTest {
+        val tenant = UUID.randomUUID()
+        val org = services(tenant)
+        val c = org.createUnit(company("ATT"))
+        val p = org.createPosition(PositionCommand(c.id, "OP", "Operador", null, null, null, null, 2, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("0926687856"), LocalDate.of(2026, 1, 5), p.id, null, BigDecimal("700"), null))
+        val ownerP = FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER"))
+        val att = R2dbcHrAttendanceAdapter(db)
+        val svc = AttendanceService(HrAccessService(ownerP, grants, audit, uow),
+            R2dbcEmployeeFileAdapter(db), att, audit, uow)
+        val days = (1..5).map { ScheduleDay(java.time.DayOfWeek.of(it),
+            java.time.LocalTime.of(8, 0), java.time.LocalTime.of(17, 0), 60) }
+        val cmd = ScheduleCommand("OFI", "Oficina", "America/Guayaquil", 5, days)
+        val s = svc.createSchedule(cmd)
+        assertEquals(5, att.findSchedule(tenant, s.id)!!.days.size)
+        val s2 = svc.updateSchedule(s.id, 0, cmd.copy(days = days.take(4)))
+        assertEquals(4, att.findSchedule(tenant, s.id)!!.days.size)
+        assertThrows<HrConflictException> { svc.updateSchedule(s.id, 0, cmd) }
+        assertEquals(1, s2.version)
+        svc.assignSchedule(e.id, s.id, LocalDate.of(2026, 1, 5))
+
+        val user = UUID.randomUUID()
+        svc.linkUser(e.id, user)
+        assertEquals(e.id, R2dbcEmployeeFileAdapter(db).findIdByUser(tenant, user))
+
+        val monday = LocalDate.of(2026, 12, 7)
+        val zone = java.time.ZoneId.of("America/Guayaquil")
+        val t0 = monday.atTime(8, 12).atZone(zone).toInstant()
+                val batch = listOf(
+            DevicePunch(e.id, t0, PunchType.IN, "R1-0001"),
+            DevicePunch(e.id, monday.atTime(17, 3).atZone(zone).toInstant(), PunchType.OUT, "R1-0002"),
+        )
+        assertEquals(2, svc.importDevicePunches(batch).created)
+        assertEquals(2, svc.importDevicePunches(batch).duplicates)
+        svc.addHoliday(monday.plusDays(1), "Feriado local")
+        val report = svc.daily(e.id, monday, monday.plusDays(1))
+        assertEquals(DayStatus.LATE, report[0].status)
+        assertEquals(12, report[0].lateMinutes)
+        assertEquals(minutesBetween(t0, monday.atTime(17, 3).atZone(zone).toInstant()), report[0].workedMinutes)
+        assertEquals(DayStatus.HOLIDAY, report[1].status)
+
+        val punch = att.punches(tenant, e.id, t0.minusSeconds(1), t0.plusSeconds(1)).single()
+        svc.voidPunch(punch.id, "Lectura duplicada del reloj")
+        assertTrue(att.findPunch(tenant, punch.id)!!.voided)
+        assertEquals("R1-0002", att.lastPunch(tenant, e.id)!!.externalId)
+        // Aislamiento: otro tenant no ve marcaciones ni jornadas.
+        assertTrue(att.punches(UUID.randomUUID(), e.id, t0.minusSeconds(60), t0.plusSeconds(60_000)).isEmpty())
+        assertNull(att.findSchedule(UUID.randomUUID(), s.id))
+        assertTrue(audit.find(tenant, "EMPLOYEE", e.id, null, null, 50).map { it.action }.containsAll(listOf("SCHEDULE_ASSIGNED", "PUNCH_VOIDED", "EMPLOYEE_USER_LINKED")))
+    }
+
+    private fun minutesBetween(a: Instant, b: Instant) = java.time.Duration.between(a, b).toMinutes()
 }

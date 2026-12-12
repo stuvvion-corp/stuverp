@@ -12,6 +12,7 @@ Especificación: `prompt_maestro_erp_facturacion_rrhh_ia.md` §4. Hallazgos téc
 - **Persistencia:** SQL explícito con `DatabaseClient` (`writeDatabaseClient`); cada sentencia filtra `tenant_id`. Esquema en `hr-schema.sql` (idempotente).
 - **Datos bancarios:** número cifrado con AES-256-GCM (AAD = tenant|colaborador|cuenta), clave dedicada `APP_HR_ENCRYPTION_KEY` (Base64, 32 bytes; sin ella el submódulo falla cerrado). Solo se guardan en claro los 4 últimos dígitos; la auditoría nunca contiene el número.
 - **Documentos:** binario en S3 privado (`APP_HR_DOCUMENTS_BUCKET`; credenciales por rol IAM), metadatos y SHA-256 en BD. Se sube el objeto y luego la transacción; si esta falla, se borra el objeto (compensación). Sin bucket ⇒ 503. **Pendiente infra:** el bucket no está en `stuvvion-infra` (solo el de respaldos).
+- **Asistencia:** marcaciones inmutables (corrección = marcación MANUAL con motivo o anulación). El resumen diario se calcula, no se almacena; los minutos adicionales no se clasifican legalmente aquí (lo hará nómina con parámetros). Feriados por tenant como datos. Tabla `attendance_records` heredada queda sin uso.
 - **BD:** modo `shared` por defecto (ERP-F-17).
 - **Expediente:** reutiliza la tabla `employees` (evolucionada con `ALTER … IF NOT EXISTS`); nómina/asistencia leen la misma fila vía `EmployeeRepositoryPort`. Sin FK a `tenants`; identificación única por tenant. La desvinculación (TERMINATED) se reserva al proceso §4.9. Edad mínima laboral y demás reglas legales irán como parámetros versionados, no en código.
 
@@ -24,12 +25,14 @@ Especificación: `prompt_maestro_erp_facturacion_rrhh_ia.md` §4. Hallazgos téc
 | 3 | Datos bancarios (AES-256-GCM, revelado auditado, solo HR_ADMIN/OWNER), formación, certificaciones con reporte de vencimientos | Hecho |
 | 4 | Documentos del expediente: versiones inmutables, SHA-256 verificado en cada descarga, S3 (SSE), tipos PDF/PNG/JPEG validados por firma, máx. 10 MB, categorías confidenciales (MEDICAL/DISCIPLINARY), archivo en vez de borrado | Hecho |
 | 5 | Competencias (nivel 1–5, origen, histórico; búsqueda de talento por nivel mínimo) y experiencia laboral previa | Hecho |
-| 6 | Asistencia (§4.5): horarios, marcaciones con tenant (ERP-F-21), permisos/vacaciones con aprobación | Siguiente |
-| 7+ | Nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
+| 6 | Asistencia (§4.5): jornadas semanales (zona horaria, tolerancia, turnos nocturnos), horario por colaborador con vigencias, feriados como datos, vínculo colaborador↔usuario, marcación propia (hora del servidor, validación de secuencia), manual con motivo, importación de dispositivos idempotente, anulación auditada, resumen diario (atrasos, salidas anticipadas, trabajado, adicional, anomalías); ERP-F-21 corregido | Hecho |
+| 7 | Permisos y vacaciones con flujo de aprobación | Siguiente |
+| 8+ | Nómina parametrizable; ATS; contratos/firma; desempeño; relaciones laborales; desvinculación; IA con supervisión | Pendiente |
 
 ## API (base `/api/v1/hr`)
 `GET /me/access` · `GET|POST /access/grants` · `DELETE /access/grants/{userId}/{role}` · `GET /audit?entityType&entityId&from&to&limit`
 `/employees` (POST alta, GET `?status&orgUnitId&positionId&search&limit&offset`, GET `/{id}`, PUT `/{id}/personal`, GET|POST `/{id}/assignments`, POST `/{id}/status`, GET|POST|DELETE `/{id}/emergency-contacts`, GET|POST|DELETE `/{id}/education` y `/{id}/certifications`, GET `/{id}/bank-accounts`, PUT `/{id}/bank-account`, POST `/{id}/bank-account/reveal`) · `GET /certifications/expiring?days` · `/employees/{id}/competencies` y `/{id}/experience` (GET/POST/DELETE) · `GET /competencies/search?name&minLevel` · `/employees/{id}/documents` (POST multipart `file` + `category`,`title`; GET; `/{docId}/versions` GET/POST multipart con `expectedVersion`; `/{docId}/content?version`; `/{docId}/archive|restore`) ·
+`/attendance/schedules` (GET `?includeInactive`, POST, PUT `/{id}` con `version`, PATCH `/{id}/active`) · `/employees/{id}/schedules` (GET/POST) · PUT `/employees/{id}/user-link` · `/attendance/holidays` (GET `?from&to`, POST, DELETE `/{id}`) · POST `/attendance/me/punch` · GET `/attendance/me/daily?from&to` · POST `/attendance/punches` (manual), `/punches/import` (lote ≤1000), `/punches/{id}/void` · GET `/employees/{id}/attendance/punches|daily?from&to` (≤62 días) ·
 `/org/units` · `/org/cost-centers` · `/org/positions` (POST crear, GET listar `?includeInactive`, GET/PUT `/{id}` con `version`, POST `/{id}/activate|deactivate` `{version}`) · `GET /org/chart`
 
 ## Pruebas
