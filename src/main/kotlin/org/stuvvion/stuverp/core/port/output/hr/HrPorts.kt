@@ -7,7 +7,12 @@ import org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant
 import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
+import org.stuvvion.stuverp.core.model.hr.employee.EmergencyContact
+import org.stuvvion.stuverp.core.model.hr.employee.EmployeeAssignment
+import org.stuvvion.stuverp.core.model.hr.employee.EmployeeFilter
+import org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 /** Identidad de la petición en curso (token validado de Management). */
@@ -62,4 +67,25 @@ interface OrgStructureRepositoryPort {
 /** Consulta mínima del expediente usada por otros submódulos (p. ej. responsable de área). */
 interface HrEmployeeLookupPort {
     suspend fun exists(tenantId: UUID, employeeId: UUID): Boolean
+    /** Colaboradores no desvinculados (ACTIVE o SUSPENDED) en una unidad o cargo. */
+    suspend fun countCurrentInUnit(tenantId: UUID, unitId: UUID): Int
+    suspend fun countCurrentInPosition(tenantId: UUID, positionId: UUID): Int
+}
+
+interface EmployeeFileRepositoryPort {
+    suspend fun find(tenantId: UUID, id: UUID): EmployeeRecord?
+    suspend fun list(tenantId: UUID, filter: EmployeeFilter): List<EmployeeRecord>
+    suspend fun idNumberExists(tenantId: UUID, idNumber: String, excludeId: UUID?): Boolean
+    suspend fun insert(employee: EmployeeRecord)
+    /** Bloqueo optimista; null si la versión no coincide. */
+    suspend fun update(employee: EmployeeRecord, expectedVersion: Long): EmployeeRecord?
+
+    suspend fun currentAssignment(tenantId: UUID, employeeId: UUID): EmployeeAssignment?
+    suspend fun assignments(tenantId: UUID, employeeId: UUID): List<EmployeeAssignment>
+    suspend fun insertAssignment(assignment: EmployeeAssignment)
+    suspend fun closeAssignment(tenantId: UUID, assignmentId: UUID, effectiveTo: LocalDate)
+
+    suspend fun contacts(tenantId: UUID, employeeId: UUID): List<EmergencyContact>
+    suspend fun insertContact(contact: EmergencyContact)
+    suspend fun deleteContact(tenantId: UUID, employeeId: UUID, contactId: UUID): EmergencyContact?
 }

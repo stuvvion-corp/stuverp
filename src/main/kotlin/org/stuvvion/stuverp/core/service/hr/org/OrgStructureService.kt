@@ -101,6 +101,7 @@ class OrgStructureService(
             if (!active) {
                 if (repo.countActiveChildren(actor.tenantId, id) > 0) throw HrConflictException("La unidad tiene subunidades activas")
                 if (repo.countActivePositionsInUnit(actor.tenantId, id) > 0) throw HrConflictException("La unidad tiene cargos activos")
+                if (employees.countCurrentInUnit(actor.tenantId, id) > 0) throw HrConflictException("La unidad tiene colaboradores asignados")
             } else if (current.parentId != null && repo.findUnit(actor.tenantId, current.parentId)?.active != true) {
                 throw HrConflictException("La unidad superior está inactiva")
             }
@@ -265,6 +266,9 @@ class OrgStructureService(
             if (current.active == active) return@inTransaction current.visibleTo(actor)
             if (!active && repo.countActiveSubordinatePositions(actor.tenantId, id) > 0) {
                 throw HrConflictException("Hay cargos activos que reportan a este cargo")
+            }
+            if (!active && employees.countCurrentInPosition(actor.tenantId, id) > 0) {
+                throw HrConflictException("El cargo tiene colaboradores asignados")
             }
             if (active && repo.findUnit(actor.tenantId, current.orgUnitId)?.active != true) {
                 throw HrConflictException("La unidad del cargo está inactiva")
