@@ -1,0 +1,65 @@
+package org.stuvvion.stuverp.core.port.output.hr
+
+import org.stuvvion.stuverp.core.model.hr.access.AuthenticatedPrincipal
+import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
+import org.stuvvion.stuverp.core.model.hr.access.HrRole
+import org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant
+import org.stuvvion.stuverp.core.model.hr.org.CostCenter
+import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
+import org.stuvvion.stuverp.core.model.hr.org.Position
+import java.time.Instant
+import java.util.UUID
+
+/** Identidad de la petición en curso (token validado de Management). */
+interface CurrentPrincipalPort {
+    suspend fun current(): AuthenticatedPrincipal
+}
+
+/** Unidad de trabajo transaccional: el cambio y su auditoría se confirman o revierten juntos. */
+interface HrUnitOfWork {
+    suspend fun <T> inTransaction(block: suspend () -> T): T
+}
+
+interface HrRoleGrantPort {
+    suspend fun rolesOf(tenantId: UUID, userId: UUID): Set<HrRole>
+    suspend fun list(tenantId: UUID): List<HrRoleGrant>
+    /** @return false si ya existía. */
+    suspend fun grant(grant: HrRoleGrant): Boolean
+    /** @return false si no existía. */
+    suspend fun revoke(tenantId: UUID, userId: UUID, role: HrRole): Boolean
+}
+
+interface HrAuditPort {
+    suspend fun record(event: HrAuditEvent)
+    suspend fun find(tenantId: UUID, entityType: String?, entityId: UUID?, from: Instant?, to: Instant?, limit: Int): List<HrAuditEvent>
+}
+
+interface OrgStructureRepositoryPort {
+    suspend fun findUnit(tenantId: UUID, id: UUID): OrgUnit?
+    suspend fun listUnits(tenantId: UUID, includeInactive: Boolean): List<OrgUnit>
+    suspend fun unitCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun countActiveChildren(tenantId: UUID, unitId: UUID): Int
+    suspend fun insertUnit(unit: OrgUnit)
+    /** Actualiza si `version` coincide con [expectedVersion]; devuelve la fila nueva o null si hubo conflicto. */
+    suspend fun updateUnit(unit: OrgUnit, expectedVersion: Long): OrgUnit?
+
+    suspend fun findCostCenter(tenantId: UUID, id: UUID): CostCenter?
+    suspend fun listCostCenters(tenantId: UUID, includeInactive: Boolean): List<CostCenter>
+    suspend fun costCenterCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun countActiveUnitsUsingCostCenter(tenantId: UUID, costCenterId: UUID): Int
+    suspend fun insertCostCenter(costCenter: CostCenter)
+    suspend fun updateCostCenter(costCenter: CostCenter, expectedVersion: Long): CostCenter?
+
+    suspend fun findPosition(tenantId: UUID, id: UUID): Position?
+    suspend fun listPositions(tenantId: UUID, orgUnitId: UUID?, includeInactive: Boolean): List<Position>
+    suspend fun positionCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun countActivePositionsInUnit(tenantId: UUID, unitId: UUID): Int
+    suspend fun countActiveSubordinatePositions(tenantId: UUID, positionId: UUID): Int
+    suspend fun insertPosition(position: Position)
+    suspend fun updatePosition(position: Position, expectedVersion: Long): Position?
+}
+
+/** Consulta mínima del expediente usada por otros submódulos (p. ej. responsable de área). */
+interface HrEmployeeLookupPort {
+    suspend fun exists(tenantId: UUID, employeeId: UUID): Boolean
+}

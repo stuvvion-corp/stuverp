@@ -3,7 +3,7 @@
 # =========================
 # 1) BUILD STAGE
 # =========================
-FROM eclipse-temurin:24-jdk AS builder
+FROM eclipse-temurin:25-jdk AS builder
 
 WORKDIR /build
 
@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/root/.gradle/wrapper,sharing=locked \
 # =========================
 # 2) RUNTIME STAGE
 # =========================
-FROM eclipse-temurin:24-jre-alpine AS runtime
+FROM eclipse-temurin:25-jre-alpine AS runtime
 
 # tini: PID 1 correct to forward signals (SIGTERM) and avoid zombies.
 # curl: used only by the HEALTHCHECK.

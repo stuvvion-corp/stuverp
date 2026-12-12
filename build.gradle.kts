@@ -14,7 +14,7 @@ description = "STUVVION ERP"
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(24)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
@@ -96,6 +96,8 @@ dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
     testImplementation("org.springframework.restdocs:spring-restdocs-webtestclient")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -130,4 +132,10 @@ tasks.test {
 tasks.asciidoctor {
     inputs.dir(project.extra["snippetsDir"]!!)
     dependsOn(tasks.test)
+}
+
+// AOT de tests (GraalVM) levanta el contexto completo y exige toda la infraestructura (R2DBC_URL, Redis, etc.):
+// los tests JVM no lo necesitan. Activar con -PaotTests para validar la imagen nativa.
+tasks.named("processTestAot") {
+    enabled = providers.gradleProperty("aotTests").isPresent
 }

@@ -1,0 +1,87 @@
+package org.stuvvion.stuverp.hr
+
+import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.context.ReactiveSecurityContextHolder
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
+import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.server.WebFilter
+import org.stuvvion.stuverp.application.rest.hr.HrAccessController
+import org.stuvvion.stuverp.application.rest.hr.HrExceptionHandler
+import org.stuvvion.stuverp.application.rest.hr.HrOrgController
+import org.stuvvion.stuverp.core.service.hr.access.HrAccessService
+import org.stuvvion.stuverp.core.service.hr.access.HrAuditQueryService
+import org.stuvvion.stuverp.core.service.hr.org.OrgStructureService
+import org.stuvvion.stuverp.infrastructure.security.hr.JwtCurrentPrincipalAdapter
+import java.time.Instant
+import java.util.UUID
+
+/** Capa HTTP: identidad desde el JWT, binding JSON y traducción de errores a 403/404/409/422/400. */
+class HrOrgControllerWebTest {
+    private val tenant = UUID.randomUUID()
+    private val repo = InMemoryOrgRepo()
+    private val grants = InMemoryGrants()
+    private val audit = InMemoryAudit()
+    private val access = HrAccessService(JwtCurrentPrincipalAdapter(), grants, audit, DirectUnitOfWork)
+    private val service = OrgStructureService(access, repo, FakeEmployees(), audit, DirectUnitOfWork)
+
+    private fun client(role: String, org: UUID? = tenant, sub: String = UUID.randomUUID().toString()): WebTestClient {
+        val claims = buildMap<String, Any> { put("sub", sub); put("role", role); org?.let { put("org_id", it.toString()) } }
+        val jwt = Jwt("t", Instant.now(), Instant.now().plusSeconds(300), mapOf("alg" to "RS256"), claims)
+        val auth = JwtAuthenticationToken(jwt, listOf(SimpleGrantedAuthority("ROLE_$role")), sub)
+        return WebTestClient.bindToController(HrOrgController(service), HrAccessController(access, HrAuditQueryService(access, audit)))
+            .controllerAdvice(HrExceptionHandler())
+            .webFilter<WebTestClient.ControllerSpec>(WebFilter { ex, chain ->
+                chain.filter(ex).contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))
+            })
+            .build()
+    }
+
+    @Test
+    fun `owner crea y consulta unidad, organigrama y auditoria`() {
+        val owner = client("OWNER")
+        val id = owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"COMPANY","code":"acme","name":"Acme S.A."}""")
+            .exchange().expectStatus().isCreated
+            .expectBody().jsonPath("$.code").isEqualTo("ACME").jsonPath("$.version").isEqualTo(0)
+            .returnResult().responseBody!!.let { Regex("\"id\":\"([0-9a-f-]{36})\"").find(String(it))!!.groupValues[1] }
+        owner.get().uri("/api/v1/hr/org/units/$id").exchange().expectStatus().isOk
+        owner.get().uri("/api/v1/hr/org/chart").exchange().expectStatus().isOk.expectBody().jsonPath("$[0].unit.code").isEqualTo("ACME")
+        owner.get().uri("/api/v1/hr/audit?entityType=org_unit").exchange().expectStatus().isOk
+            .expectBody().jsonPath("$[0].action").isEqualTo("ORG_UNIT_CREATED")
+        owner.get().uri("/api/v1/hr/me/access").exchange().expectStatus().isOk.expectBody().jsonPath("$.owner").isEqualTo(true)
+    }
+
+    @Test
+    fun `codigos de error`() {
+        val owner = client("OWNER")
+        owner.get().uri("/api/v1/hr/org/units").exchange().expectStatus().isOk
+        client("MEMBER").get().uri("/api/v1/hr/org/units").exchange().expectStatus().isForbidden
+        client("OWNER", org = null).get().uri("/api/v1/hr/org/units").exchange().expectStatus().isForbidden
+        owner.get().uri("/api/v1/hr/org/units/${UUID.randomUUID()}").exchange().expectStatus().isNotFound
+        owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"DEPARTMENT","code":"TI","name":"TI"}""").exchange().expectStatus().isEqualTo(422)
+        owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"NOPE","code":"TI","name":"TI"}""").exchange().expectStatus().isBadRequest
+        owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"COMPANY","code":"DUP","name":"A"}""").exchange().expectStatus().isCreated
+        owner.post().uri("/api/v1/hr/org/units").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"type":"COMPANY","code":"dup","name":"B"}""").exchange().expectStatus().isEqualTo(409)
+        owner.get().uri("/api/v1/hr/audit?limit=0").exchange().expectStatus().isEqualTo(422)
+    }
+
+    @Test
+    fun `asignacion de rol habilita lectura`() {
+        val user = UUID.randomUUID()
+        client("OWNER").post().uri("/api/v1/hr/access/grants").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"userId":"$user","role":"HR_ANALYST"}""").exchange().expectStatus().isCreated
+        val analyst = client("MEMBER", sub = user.toString())
+        analyst.get().uri("/api/v1/hr/org/units").exchange().expectStatus().isOk
+        analyst.post().uri("/api/v1/hr/org/cost-centers").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"code":"CC1","name":"X"}""").exchange().expectStatus().isForbidden
+        client("OWNER").delete().uri("/api/v1/hr/access/grants/$user/HR_ANALYST").exchange().expectStatus().isNoContent
+        analyst.get().uri("/api/v1/hr/org/units").exchange().expectStatus().isForbidden
+    }
+}

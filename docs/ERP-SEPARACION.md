@@ -55,3 +55,14 @@ Sin tablas ni entidades compartidas con Facturación. El ERP guarda solo el `fis
 | ERP-F-16 | Media | Faltaba DDL de tablas de cola y `schema.sql` inconsistente con el código | Abierto |
 
 Verificación estática: `check_imports.py` → 0 imports colgantes (el original tenía 1). El ERP **no se compiló**.
+
+## Hallazgos nuevos (2026-12-12, auditoría Fase 1 RR. HH.)
+| ID | Sev. | Hallazgo | Estado |
+|---|---|---|---|
+| ERP-F-17 | **Crítica** | Enrutamiento BD-por-tenant roto: enruta a una BD llamada `<org_id>` que nunca se crea (el provisionamiento crea `tenant_<hex>` con otro id y exige `tenant-schema.sql`, inexistente) ⇒ toda consulta autenticada fallaría | **Mitigado:** `app.db.tenant-routing=shared` (defecto, aislamiento por `tenant_id`); `database` sigue disponible pero no operativo |
+| ERP-F-18 | Alta | El ERP no compilaba (32 errores: adaptador de correo duplicado, `PlanTier` retirado, nulabilidad JWT) | **Corregido** y verificado (`compileKotlin`) |
+| ERP-F-19 | Alta | `schema.sql` con error de sintaxis (coma final en `roles`) y `CREATE TABLE` no idempotentes ⇒ fallo en el 2.º arranque | **Corregido**; aplicado 2 veces contra PostgreSQL 16 en test |
+| ERP-F-20 | Alta | `EmployeeEntity` no coincide con `employees` (`ruc_or_cedula`/`tax_id`, `hire_date`/`hired_at`, falta `department_id`); `tax_id` UNIQUE global entre tenants | Abierto → incremento 2 (expediente) |
+| ERP-F-21 | Alta | `AttendanceService.punchIn/punchOut` no validan tenant del empleado/registro | Abierto (mitigado: requiere `EMPLOYEE_WRITE`) → submódulo asistencia |
+| ERP-F-22 | Media | `EinvoicingApplicationTests.contextLoads` falla sin infraestructura completa (R2DBC_URL, Redis, Kafka, IA); `processTestAot` impedía ejecutar cualquier test | AOT de tests desactivado salvo `-PaotTests`; contextLoads sigue fallando (preexistente) |
+| ERP-F-23 | Baja | Toolchain Java 24 (no LTS, sin soporte) | Cambiado a Java 25 LTS (build y Dockerfile) |

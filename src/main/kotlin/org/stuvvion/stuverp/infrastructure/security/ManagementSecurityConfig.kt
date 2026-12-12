@@ -63,7 +63,7 @@ class ManagementSecurityConfig(
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "issuer no permitido", null))
         }
         val aud = OAuth2TokenValidator<Jwt> { jwt ->
-            if (jwt.audience.contains(audience)) OAuth2TokenValidatorResult.success()
+            if (jwt.audience?.contains(audience) == true) OAuth2TokenValidatorResult.success()
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "audience inválida", null))
         }
         decoder.setJwtValidator(DelegatingOAuth2TokenValidator(JwtValidators.createDefault(), issuer, aud))
@@ -76,7 +76,7 @@ class ManagementSecurityConfig(
             .map { SimpleGrantedAuthority("SCOPE_$it") }
         val role = jwt.getClaimAsString("role")?.let { listOf(SimpleGrantedAuthority("ROLE_$it")) } ?: emptyList()
         val authorities: Collection<GrantedAuthority> = scopes + role
-        Mono.just(JwtAuthenticationToken(jwt, authorities, jwt.subject))
+        Mono.just(JwtAuthenticationToken(jwt, authorities, jwt.subject.orEmpty()))
     }
 
     @Bean

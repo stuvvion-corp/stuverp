@@ -31,7 +31,12 @@ class DatabaseConfig(
     @Value("\${app.db.master-database}") private val masterDatabase: String,
     @Value("\${app.db.pool.max-size:20}") private val poolMaxSize: Int,
     @Value("\${app.db.pool.max-idle-minutes:30}") private val maxIdleMinutes: Long,
-    @Value("\${app.db.pool.initial-size:5}") private val poolInitialSize: Int
+    @Value("\${app.db.pool.initial-size:5}") private val poolInitialSize: Int,
+    /**
+     * `shared` (por defecto): una sola BD; el aislamiento es por columna `tenant_id` filtrada en cada consulta.
+     * `database`: BD por tenant (requiere provisionamiento completo; hoy incompleto, ver docs/ERP-SEPARACION.md ERP-F-17).
+     */
+    @Value("\${app.db.tenant-routing:shared}") private val tenantRouting: String
 ) {
     private val logger = LoggerFactory.getLogger(DatabaseConfig::class.java)
 
@@ -97,14 +102,14 @@ class DatabaseConfig(
     @Bean("connectionFactory")
     @Primary
     fun connectionFactory(): ConnectionFactory =
-        DynamicTenantConnectionFactory(
+        if (!databasePerTenant()) masterFactory else DynamicTenantConnectionFactory(
             masterFactory = masterFactory,
             tenantFactoryResolver = ::tenantConnectionFactory
         )
 
     @Bean("replicaConnectionFactory")
     fun replicaConnectionFactory(): ConnectionFactory =
-        DynamicTenantConnectionFactory(
+        if (!databasePerTenant()) masterReadFactory else DynamicTenantConnectionFactory(
             masterFactory = masterReadFactory,
             tenantFactoryResolver = ::tenantReadConnectionFactory
         )
@@ -114,13 +119,19 @@ class DatabaseConfig(
         ConnectionFactoryInitializer().apply {
             setConnectionFactory(masterFactory)
             setDatabasePopulator(
-                ResourceDatabasePopulator(ClassPathResource("schema.sql"))
+                ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"))
             )
         }
 
     // ============================
     // HELPERS
     // ============================
+
+    private fun databasePerTenant(): Boolean = when (tenantRouting.lowercase()) {
+        "shared" -> false
+        "database" -> true
+        else -> throw IllegalStateException("app.db.tenant-routing inválido: '$tenantRouting' (shared|database)")
+    }
 
     private fun buildPooledFactory(targetHost: String, targetPort: Int, database: String): ConnectionFactory {
         val config = PostgresqlConnectionConfiguration.builder()

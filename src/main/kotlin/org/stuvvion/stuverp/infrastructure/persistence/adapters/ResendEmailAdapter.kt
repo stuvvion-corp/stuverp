@@ -6,7 +6,6 @@ import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.awaitBody
 import org.stuvvion.stuverp.application.dto.response.email.ResendEmailResponse
-import org.stuvvion.stuverp.core.enums.PlanTier
 import org.stuvvion.stuverp.core.port.output.email.EmailPort
 import org.stuvvion.stuverp.core.service.email.EmailTemplates
 
@@ -45,25 +44,6 @@ class ResendEmailAdapter(
 
     override suspend fun sendOtp(to: String, firstName: String, otp: String) =
         send(to, "Your verification code", EmailTemplates.otpVerification(firstName, otp))
-
-    override suspend fun sendPaymentSuccess(
-        to: String,
-        firstName: String,
-        transactionId: String,
-        authorizationCode: String?,
-        amount: String,
-        plan: PlanTier
-    ) = send(
-        to,
-        "Payment confirmed ✓",
-        EmailTemplates.paymentSuccessRaw(firstName, transactionId, authorizationCode, amount, plan)
-    )
-
-    override suspend fun sendPaymentFailed(to: String, firstName: String, plan: PlanTier) =
-        send(to, "Payment failed — action required", EmailTemplates.paymentFailedRaw(firstName, plan, appBaseUrl))
-
-    override suspend fun sendSubscriptionUpgraded(to: String, firstName: String, plan: PlanTier) =
-        send(to, "Your plan has been upgraded", EmailTemplates.subscriptionUpgradedRaw(firstName, plan))
 
     private suspend fun send(to: String, subject: String, html: String) {
         try {

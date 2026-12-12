@@ -1,0 +1,62 @@
+package org.stuvvion.stuverp.core.model.hr.access
+
+import java.time.Instant
+import java.util.UUID
+
+enum class HrPermission {
+    ORG_READ, ORG_WRITE,
+    EMPLOYEE_READ, EMPLOYEE_WRITE,
+    /** Ver/editar remuneración: permiso por campo, separado del expediente. */
+    COMPENSATION_READ, COMPENSATION_WRITE,
+    AUDIT_READ,
+    /** Asignar/revocar roles de RR. HH. */
+    ACCESS_ADMIN,
+}
+
+/** Roles de RR. HH. del ERP. Management solo emite OWNER/MEMBER; el detalle fino vive aquí (ERP-F-10). */
+enum class HrRole(val permissions: Set<HrPermission>) {
+    HR_ADMIN(HrPermission.entries.toSet()),
+    HR_MANAGER(
+        setOf(
+            HrPermission.ORG_READ, HrPermission.ORG_WRITE, HrPermission.EMPLOYEE_READ, HrPermission.EMPLOYEE_WRITE,
+            HrPermission.COMPENSATION_READ, HrPermission.COMPENSATION_WRITE, HrPermission.AUDIT_READ,
+        )
+    ),
+    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ)),
+    HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ)),
+}
+
+/** Identidad autenticada (token de Management): `sub`, `org_id` y `role`. */
+data class AuthenticatedPrincipal(val userId: UUID, val tenantId: UUID, val managementRole: String?)
+
+data class HrActor(
+    val userId: UUID,
+    val tenantId: UUID,
+    val roles: Set<HrRole>,
+    val isOwner: Boolean,
+) {
+    val permissions: Set<HrPermission> =
+        if (isOwner) HrPermission.entries.toSet() else roles.flatMapTo(mutableSetOf()) { it.permissions }
+
+    fun can(permission: HrPermission) = permission in permissions
+}
+
+data class HrRoleGrant(
+    val tenantId: UUID,
+    val userId: UUID,
+    val role: HrRole,
+    val grantedBy: UUID,
+    val grantedAt: Instant,
+)
+
+data class HrAuditEvent(
+    val id: UUID,
+    val tenantId: UUID,
+    val actorId: UUID,
+    val action: String,
+    val entityType: String,
+    val entityId: UUID,
+    val before: Map<String, Any?>?,
+    val after: Map<String, Any?>?,
+    val occurredAt: Instant,
+)
