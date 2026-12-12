@@ -709,3 +709,169 @@ CREATE TABLE IF NOT EXISTS hr_signature_signers (
     CONSTRAINT ck_hr_signer_status CHECK (status IN ('PENDING','SIGNED','REJECTED'))
 );
 CREATE INDEX IF NOT EXISTS ix_hr_signers ON hr_signature_signers (tenant_id, request_id, sign_order);
+
+-- ---------------- Reclutamiento (ATS, §4.2) ----------------
+CREATE TABLE IF NOT EXISTS hr_job_requisitions (
+    id                 UUID          PRIMARY KEY,
+    tenant_id          UUID          NOT NULL,
+    position_id        UUID          NOT NULL REFERENCES hr_positions(id),
+    org_unit_id        UUID          NOT NULL REFERENCES hr_org_units(id),
+    openings           INTEGER       NOT NULL CHECK (openings BETWEEN 1 AND 500),
+    justification      TEXT          NOT NULL,
+    contract_type      VARCHAR(30)   NOT NULL,
+    salary_min         NUMERIC(12,2) NOT NULL,
+    salary_max         NUMERIC(12,2) NOT NULL,
+    competencies       JSONB         NOT NULL,
+    status             VARCHAR(20)   NOT NULL,
+    area_approved_by   UUID,
+    area_approved_at   TIMESTAMPTZ,
+    budget_approved_by UUID,
+    budget_approved_at TIMESTAMPTZ,
+    decision_comment   TEXT,
+    requested_by       UUID          NOT NULL,
+    version            BIGINT        NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_req_status CHECK (status IN ('DRAFT','PENDING_APPROVAL','APPROVED','REJECTED','CANCELLED')),
+    CONSTRAINT ck_hr_req_salary CHECK (salary_min > 0 AND salary_max >= salary_min)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_req_tenant ON hr_job_requisitions (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS hr_vacancies (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    requisition_id  UUID          NOT NULL REFERENCES hr_job_requisitions(id),
+    position_id     UUID          NOT NULL REFERENCES hr_positions(id),
+    org_unit_id     UUID          NOT NULL REFERENCES hr_org_units(id),
+    title           VARCHAR(150)  NOT NULL,
+    description     TEXT,
+    requirements    TEXT,
+    openings        INTEGER       NOT NULL CHECK (openings >= 1),
+    filled          INTEGER       NOT NULL DEFAULT 0 CHECK (filled >= 0),
+    contract_type   VARCHAR(30)   NOT NULL,
+    published       BOOLEAN       NOT NULL DEFAULT FALSE,
+    closes_on       DATE,
+    status          VARCHAR(10)   NOT NULL,
+    created_by      UUID          NOT NULL,
+    version         BIGINT        NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_vac_status CHECK (status IN ('OPEN','ON_HOLD','CLOSED','FILLED')),
+    CONSTRAINT ck_hr_vac_filled CHECK (filled <= openings)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_vac_tenant ON hr_vacancies (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS hr_pipeline_stages (
+    id         UUID         PRIMARY KEY,
+    tenant_id  UUID         NOT NULL,
+    code       VARCHAR(30)  NOT NULL,
+    name       VARCHAR(100) NOT NULL,
+    kind       VARCHAR(15)  NOT NULL,
+    position   INTEGER      NOT NULL,
+    active     BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_hr_stage_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS hr_candidates (
+    id               UUID          PRIMARY KEY,
+    tenant_id        UUID          NOT NULL,
+    first_name       VARCHAR(100)  NOT NULL,
+    last_name        VARCHAR(100)  NOT NULL,
+    id_type          VARCHAR(10),
+    id_number        VARCHAR(20),
+    email            VARCHAR(200),
+    phone            VARCHAR(30),
+    source           VARCHAR(30)   NOT NULL,
+    summary          TEXT,
+    competencies     JSONB         NOT NULL,
+    consent_at       TIMESTAMPTZ   NOT NULL,
+    consent_version  VARCHAR(30)   NOT NULL,
+    retention_until  DATE          NOT NULL,
+    anonymized       BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_by       UUID          NOT NULL,
+    version          BIGINT        NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_cand_id ON hr_candidates (tenant_id, id_number) WHERE id_number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_hr_cand_retention ON hr_candidates (tenant_id, retention_until) WHERE NOT anonymized;
+
+CREATE TABLE IF NOT EXISTS hr_candidate_documents (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    candidate_id  UUID          NOT NULL REFERENCES hr_candidates(id),
+    kind          VARCHAR(15)   NOT NULL,
+    file_name     VARCHAR(255)  NOT NULL,
+    content_type  VARCHAR(100)  NOT NULL,
+    size_bytes    BIGINT        NOT NULL,
+    sha256        CHAR(64)      NOT NULL,
+    storage_key   VARCHAR(500)  NOT NULL,
+    uploaded_by   UUID          NOT NULL,
+    uploaded_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_cand_docs ON hr_candidate_documents (tenant_id, candidate_id);
+
+CREATE TABLE IF NOT EXISTS hr_job_applications (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    vacancy_id    UUID          NOT NULL REFERENCES hr_vacancies(id),
+    candidate_id  UUID          NOT NULL REFERENCES hr_candidates(id),
+    stage_id      UUID          NOT NULL REFERENCES hr_pipeline_stages(id),
+    status        VARCHAR(10)   NOT NULL,
+    source        VARCHAR(30)   NOT NULL,
+    close_reason  TEXT,
+    employee_id   UUID          REFERENCES employees(id),
+    version       BIGINT        NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_app_status CHECK (status IN ('ACTIVE','HIRED','DISCARDED','WITHDRAWN')),
+    CONSTRAINT ux_hr_app UNIQUE (tenant_id, vacancy_id, candidate_id)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_app_cand ON hr_job_applications (tenant_id, candidate_id);
+
+CREATE TABLE IF NOT EXISTS hr_application_events (
+    id              UUID         PRIMARY KEY,
+    tenant_id       UUID         NOT NULL,
+    application_id  UUID         NOT NULL REFERENCES hr_job_applications(id),
+    from_stage_id   UUID,
+    to_stage_id     UUID         NOT NULL,
+    action          VARCHAR(20)  NOT NULL,
+    comment         TEXT,
+    actor_id        UUID         NOT NULL,
+    at              TIMESTAMPTZ  NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_hr_app_events ON hr_application_events (tenant_id, application_id, at);
+
+CREATE TABLE IF NOT EXISTS hr_application_evaluations (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    application_id  UUID          NOT NULL REFERENCES hr_job_applications(id),
+    kind            VARCHAR(15)   NOT NULL,
+    score           NUMERIC(5,2),
+    criteria        JSONB         NOT NULL,
+    comments        TEXT,
+    justification   TEXT,
+    evaluator_id    UUID          NOT NULL,
+    created_at      TIMESTAMPTZ   NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_hr_app_evals ON hr_application_evaluations (tenant_id, application_id);
+
+CREATE TABLE IF NOT EXISTS hr_job_offers (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    application_id  UUID          NOT NULL REFERENCES hr_job_applications(id),
+    salary          NUMERIC(12,2) NOT NULL CHECK (salary > 0),
+    start_date      DATE          NOT NULL,
+    manager_id      UUID          REFERENCES employees(id),
+    conditions      TEXT,
+    status          VARCHAR(20)   NOT NULL,
+    created_by      UUID          NOT NULL,
+    decided_by      UUID,
+    decided_at      TIMESTAMPTZ,
+    comment         TEXT,
+    version         BIGINT        NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_offer_status CHECK (status IN ('PENDING_APPROVAL','APPROVED','REJECTED','ACCEPTED','DECLINED','WITHDRAWN'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_offer_open ON hr_job_offers (application_id) WHERE status IN ('PENDING_APPROVAL','APPROVED','ACCEPTED');
