@@ -108,10 +108,10 @@ class SyncWorker(
      * reintentables / en dead-letter; nada se marca como enviado.
      * Prerrequisito de la integración: `queued_documents` no tiene tenant_id y este worker corre sin contexto de tenant.
      */
-    private suspend fun dispatchInvoice(entity: QueuedDocumentEntity) = notIntegrated("INVOICE", entity)
-    private suspend fun dispatchPosOrder(entity: QueuedDocumentEntity) = notIntegrated("POS_ORDER", entity)
-    private suspend fun dispatchRetention(entity: QueuedDocumentEntity) = notIntegrated("RETENTION", entity)
-    private suspend fun dispatchCreditNote(entity: QueuedDocumentEntity) = notIntegrated("CREDIT_NOTE", entity)
+    private suspend fun dispatchInvoice(entity: QueuedDocumentEntity): Nothing = notIntegrated("INVOICE", entity)
+    private suspend fun dispatchPosOrder(entity: QueuedDocumentEntity): Nothing = notIntegrated("POS_ORDER", entity)
+    private suspend fun dispatchRetention(entity: QueuedDocumentEntity): Nothing = notIntegrated("RETENTION", entity)
+    private suspend fun dispatchCreditNote(entity: QueuedDocumentEntity): Nothing = notIntegrated("CREDIT_NOTE", entity)
 
     @Suppress("UNUSED_PARAMETER")
     private fun notIntegrated(type: String, entity: QueuedDocumentEntity): Nothing =
