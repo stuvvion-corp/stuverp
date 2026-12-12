@@ -627,3 +627,85 @@ CREATE TABLE IF NOT EXISTS hr_settlements (
     version          BIGINT         NOT NULL DEFAULT 0,
     CONSTRAINT ck_hr_settlement CHECK (status IN ('CALCULATED','APPROVED'))
 );
+
+-- =====================================================================
+-- Incremento 10: plantillas, contratos y firma electrónica
+-- =====================================================================
+
+-- Plantillas XHTML versionadas e inmutables: una edición crea una versión nueva.
+CREATE TABLE IF NOT EXISTS hr_document_templates (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    code        VARCHAR(30)   NOT NULL,
+    version     INTEGER       NOT NULL,
+    name        VARCHAR(150)  NOT NULL,
+    kind        VARCHAR(20)   NOT NULL,
+    body        TEXT          NOT NULL,
+    active      BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_by  UUID          NOT NULL,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_templates UNIQUE (tenant_id, code, version)
+);
+
+CREATE TABLE IF NOT EXISTS hr_contracts (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    employee_id    UUID          NOT NULL REFERENCES employees(id),
+    parent_id      UUID          REFERENCES hr_contracts(id),
+    relation       VARCHAR(10)   NOT NULL,
+    contract_type  VARCHAR(30)   NOT NULL,
+    template_id    UUID          NOT NULL REFERENCES hr_document_templates(id),
+    document_id    UUID          NOT NULL REFERENCES hr_employee_documents(id),
+    start_date     DATE          NOT NULL,
+    end_date       DATE,
+    status         VARCHAR(15)   NOT NULL,
+    status_reason  TEXT,
+    created_by     UUID          NOT NULL,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_contract_rel CHECK (relation IN ('ORIGINAL','ADDENDUM','RENEWAL') AND (relation = 'ORIGINAL') = (parent_id IS NULL)),
+    CONSTRAINT ck_hr_contract_status CHECK (status IN ('DRAFT','IN_SIGNATURE','SIGNED','TERMINATED','CANCELLED')),
+    CONSTRAINT ck_hr_contract_dates CHECK (end_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_contracts_emp ON hr_contracts (tenant_id, employee_id);
+
+-- Solicitud de firma sobre una versión concreta del documento; firmantes ordenados (secuencial o paralelo).
+CREATE TABLE IF NOT EXISTS hr_signature_requests (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    employee_id       UUID          NOT NULL REFERENCES employees(id),
+    document_id       UUID          NOT NULL REFERENCES hr_employee_documents(id),
+    base_version      INTEGER       NOT NULL,
+    current_version   INTEGER       NOT NULL,
+    contract_id       UUID          REFERENCES hr_contracts(id),
+    provider          VARCHAR(20)   NOT NULL,
+    sequential        BOOLEAN       NOT NULL,
+    status            VARCHAR(10)   NOT NULL,
+    expires_at        TIMESTAMPTZ   NOT NULL,
+    status_reason     TEXT,
+    created_by        UUID          NOT NULL,
+    version           BIGINT        NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_sig_status CHECK (status IN ('PENDING','COMPLETED','REJECTED','EXPIRED','CANCELLED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_sig_open ON hr_signature_requests (document_id) WHERE status = 'PENDING';
+
+CREATE TABLE IF NOT EXISTS hr_signature_signers (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    request_id     UUID          NOT NULL REFERENCES hr_signature_requests(id),
+    sign_order     INTEGER       NOT NULL,
+    role           VARCHAR(10)   NOT NULL,
+    full_name      VARCHAR(200)  NOT NULL,
+    id_number      VARCHAR(20)   NOT NULL,
+    email          VARCHAR(200),
+    status         VARCHAR(10)   NOT NULL,
+    signed_at      TIMESTAMPTZ,
+    signed_version INTEGER,
+    evidence       JSONB,
+    reason         TEXT,
+    CONSTRAINT ck_hr_signer_status CHECK (status IN ('PENDING','SIGNED','REJECTED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_signers ON hr_signature_signers (tenant_id, request_id, sign_order);

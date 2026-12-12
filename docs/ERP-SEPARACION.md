@@ -68,3 +68,4 @@ Verificación estática: `check_imports.py` → 0 imports colgantes (el original
 | ERP-F-23 | Baja | Toolchain Java 24 (no LTS, sin soporte) | Cambiado a Java 25 LTS (build y Dockerfile) |
 | ERP-F-24 | Media | `EncryptionService` usa `Cipher.getInstance("AES")` (ECB, sin IV ni integridad) y trunca la clave de texto | Abierto (sin usos actuales); RR. HH. usa `AesGcmFieldCipher`. Migrar o retirar |
 | ERP-F-25 | Alta | Nómina heredada (`PayrollService` + calculadoras EC/CL/ES/US) con tasas legales fijas en código, sin IR, sin prorrateo ni décimos/fondos de reserva | Corregido (incremento 8: reemplazada por `/api/v1/hr/payroll` parametrizable; código heredado retirado) |
+| ERP-F-26 | Media | `DocumentGeneratorService` simulado (sin uso, sin plantillas ni PDF reales) | Corregido (incremento 10: eliminado; generación real en `/api/v1/hr/document-templates` y contratos) |

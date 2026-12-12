@@ -517,4 +517,42 @@ class HrPersistenceIntegrationTest {
         assertNull(offRepo.find(UUID.randomUUID(), s.id))
         assertNull(offRepo.settlement(UUID.randomUUID(), s.id))
     }
+
+    @Test
+    fun `contratos en PostgreSQL - plantillas versionadas, firma verificada y evidencia jsonb`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("CTR"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "AN", "Analista", null, null, null, null, 1, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("1710034065"), LocalDate.of(2026, 1, 5), p.id, null, BigDecimal("900"), null))
+        val acc = HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow)
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val docs = EmployeeDocumentService(acc, fileAdapter, R2dbcEmployeeDocumentAdapter(db), InMemoryStorage(), audit, uow)
+        val pki = TestPki()
+        val repo = R2dbcHrContractAdapter(db)
+        val svc = org.stuvvion.stuverp.core.service.hr.contract.ContractService(acc, fileAdapter, R2dbcOrgStructureAdapter(db), repo, docs,
+            org.stuvvion.stuverp.infrastructure.document.hr.OpenHtmlPdfRenderer(),
+            org.stuvvion.stuverp.infrastructure.document.hr.PdfBoxSignatureVerifier(listOf(pki.ca)), audit, uow)
+        val k = org.stuvvion.stuverp.core.model.hr.contract.TemplateKind.CONTRACT
+        svc.saveTemplate("CTR", "Contrato", k, SAMPLE_CONTRACT)
+        val t = svc.saveTemplate("CTR", "Contrato v2", k, SAMPLE_CONTRACT)
+        assertEquals(listOf(2), svc.templates(false).map { it.version })
+        val ctr = svc.createContract(e.id, t.id, "plazo-fijo", LocalDate.of(2026, 1, 5), LocalDate.now().plusDays(10), null,
+            org.stuvvion.stuverp.core.model.hr.contract.ContractRelation.ORIGINAL, mapOf("clausula" to "Ninguna"))
+        val req = svc.requestSignatures(e.id, ctr.documentId, ctr.id,
+            listOf(org.stuvvion.stuverp.core.service.hr.contract.SignerCommand(org.stuvvion.stuverp.core.model.hr.contract.SignerRole.EMPLOYEE, "Ana Paz", "1710034065", null)),
+            true, 7)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.contract.ContractStatus.IN_SIGNATURE, repo.findContract(tenant, ctr.id)!!.status)
+        val signed = TestPki.sign(docs.download(e.id, ctr.documentId, 1).bytes, pki.issue("Ana Paz", "1710034065"))
+        val done = svc.submitSigned(req.request.id, req.signers[0].id, UploadedFile("f.pdf", "application/pdf", signed))
+        assertEquals(org.stuvvion.stuverp.core.model.hr.contract.SignatureStatus.COMPLETED, repo.findRequest(tenant, req.request.id)!!.status)
+        val stored = repo.signers(tenant, req.request.id).single()
+        assertEquals(2, stored.signedVersion)
+        assertEquals(done.signers[0].evidence, stored.evidence)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.contract.ContractStatus.SIGNED, repo.findContract(tenant, ctr.id)!!.status)
+        assertEquals(1, svc.expiring(30).size)
+        assertNull(repo.openRequestForDocument(tenant, ctr.documentId))
+        assertNull(repo.findContract(UUID.randomUUID(), ctr.id))
+        assertTrue(repo.signers(UUID.randomUUID(), req.request.id).isEmpty())
+    }
 }
