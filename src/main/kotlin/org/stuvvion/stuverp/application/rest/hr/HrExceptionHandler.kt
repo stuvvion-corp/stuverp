@@ -13,6 +13,7 @@ import org.stuvvion.stuverp.core.model.hr.HrException
 import org.stuvvion.stuverp.core.model.hr.HrForbiddenException
 import org.stuvvion.stuverp.core.model.hr.HrNotFoundException
 import org.stuvvion.stuverp.core.model.hr.HrValidationException
+import org.stuvvion.stuverp.core.model.hr.HrUnavailableException
 
 /** Errores de RR. HH. con estados precisos; no expone trazas ni datos sensibles. */
 @RestControllerAdvice(basePackageClasses = [HrExceptionHandler::class])
@@ -26,6 +27,7 @@ class HrExceptionHandler {
             is HrNotFoundException -> HttpStatus.NOT_FOUND
             is HrConflictException -> HttpStatus.CONFLICT
             is HrValidationException -> HttpStatus.UNPROCESSABLE_CONTENT
+            is HrUnavailableException -> HttpStatus.SERVICE_UNAVAILABLE
         }
         return body(status, ex.message)
     }

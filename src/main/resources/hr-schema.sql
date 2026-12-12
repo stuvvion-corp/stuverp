@@ -197,3 +197,36 @@ CREATE TABLE IF NOT EXISTS hr_employee_bank_accounts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_bank_active ON hr_employee_bank_accounts (employee_id) WHERE active;
 CREATE INDEX IF NOT EXISTS ix_hr_bank_employee ON hr_employee_bank_accounts (tenant_id, employee_id);
+
+-- =====================================================================
+-- Documentos del expediente con versiones (sección 4.3). El binario vive en S3; aquí metadatos + SHA-256.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_employee_documents (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    employee_id     UUID          NOT NULL REFERENCES employees(id),
+    category        VARCHAR(20)   NOT NULL,
+    title           VARCHAR(200)  NOT NULL,
+    current_version INTEGER       NOT NULL,
+    archived        BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_by      UUID          NOT NULL,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_docs_employee ON hr_employee_documents (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_employee_document_versions (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    document_id  UUID          NOT NULL REFERENCES hr_employee_documents(id),
+    version      INTEGER       NOT NULL,
+    storage_key  VARCHAR(400)  NOT NULL,
+    file_name    VARCHAR(255)  NOT NULL,
+    content_type VARCHAR(100)  NOT NULL,
+    size_bytes   BIGINT        NOT NULL,
+    sha256       CHAR(64)      NOT NULL,
+    note         TEXT,
+    uploaded_by  UUID          NOT NULL,
+    uploaded_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_doc_version UNIQUE (document_id, version)
+);

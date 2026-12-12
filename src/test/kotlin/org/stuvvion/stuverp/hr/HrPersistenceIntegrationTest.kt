@@ -30,9 +30,14 @@ import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
 import org.stuvvion.stuverp.core.model.hr.employee.EducationLevel
+import org.stuvvion.stuverp.core.model.hr.employee.DocumentCategory
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
+import org.testcontainers.containers.GenericContainer
+import org.stuvvion.stuverp.infrastructure.storage.hr.S3DocumentStorageAdapter
+import org.stuvvion.stuverp.core.service.hr.employee.EmployeeDocumentService
+import org.stuvvion.stuverp.core.service.hr.employee.UploadedFile
 import java.math.BigDecimal
 import org.stuvvion.stuverp.infrastructure.security.hr.AesGcmFieldCipher
 import java.time.Instant
@@ -51,6 +56,13 @@ class HrPersistenceIntegrationTest {
         @Container
         @JvmStatic
         val postgres: PostgreSQLContainer = PostgreSQLContainer("postgres:16-alpine")
+
+        @Container
+        @JvmStatic
+        val s3: GenericContainer<*> = GenericContainer("adobe/s3mock:4.11.0").withExposedPorts(9090)
+            .waitingFor(org.testcontainers.containers.wait.strategy.Wait.forHttp("/").forStatusCode(200))
+
+        private val s3Url get() = "http://${s3.host}:${s3.getMappedPort(9090)}"
     }
 
     private lateinit var cf: ConnectionFactory
@@ -241,5 +253,37 @@ class HrPersistenceIntegrationTest {
         // Índice parcial: una sola cuenta activa por colaborador.
         val active = profile.activeBankAccount(tenant, e.id)!!
         assertThrows<Exception> { profile.insertBankAccount(active.copy(id = UUID.randomUUID())) }
+    }
+
+    @Test
+    fun `documentos en S3 (compatible, s3mock) con versiones e integridad`() = runTest {
+        val bucket = "hr-docs"
+        software.amazon.awssdk.services.s3.S3Client.builder().region(software.amazon.awssdk.regions.Region.US_EAST_1)
+            .endpointOverride(java.net.URI.create(s3Url)).forcePathStyle(true)
+            .credentialsProvider(software.amazon.awssdk.auth.credentials.StaticCredentialsProvider.create(
+                software.amazon.awssdk.auth.credentials.AwsBasicCredentials.create("test", "test")))
+            .build().use { it.createBucket { b -> b.bucket(bucket) } }
+        val storage = S3DocumentStorageAdapter(bucket, "us-east-1", s3Url, "test", "test", false)
+        val tenant = UUID.randomUUID()
+        val org = services(tenant)
+        val c = org.createUnit(company("DOC"))
+        val p = org.createPosition(PositionCommand(c.id, "AN", "Analista", null, null, null, null, 1, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("1710034065"), LocalDate.of(2026, 1, 5), p.id, null, BigDecimal("900"), null))
+        val access = HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow)
+        val svc = EmployeeDocumentService(access, R2dbcEmployeeFileAdapter(db), R2dbcEmployeeDocumentAdapter(db), storage, audit, uow)
+        val (doc, v1) = svc.upload(e.id, DocumentCategory.CONTRACT, "Contrato", UploadedFile("c.pdf", "application/pdf", PDF_BYTES), null)
+        val v2bytes = PDF_BYTES + "% v2".toByteArray()
+        svc.addVersion(e.id, doc.id, 1, UploadedFile("c2.pdf", "application/pdf", v2bytes), "adenda")
+        kotlin.test.assertContentEquals(v2bytes, svc.download(e.id, doc.id, null).bytes)
+        kotlin.test.assertContentEquals(PDF_BYTES, svc.download(e.id, doc.id, 1).bytes)
+        assertEquals(listOf(2, 1), svc.versions(e.id, doc.id).map { it.version })
+        // Manipulación directa del objeto ⇒ detectada.
+        storage.put(v1.storageKey, "application/pdf", PDF_BYTES + byteArrayOf(9), "x")
+        assertThrows<HrConflictException> { svc.download(e.id, doc.id, 1) }
+        // Otro tenant no ve el documento.
+        assertThrows<org.stuvvion.stuverp.core.model.hr.HrNotFoundException> {
+            EmployeeDocumentService(HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), UUID.randomUUID(), "OWNER")), grants, audit, uow),
+                R2dbcEmployeeFileAdapter(db), R2dbcEmployeeDocumentAdapter(db), storage, audit, uow).download(e.id, doc.id, null)
+        }
     }
 }

@@ -9,3 +9,7 @@ class HrNotFoundException(message: String) : HrException(message)
 class HrConflictException(message: String) : HrException(message)
 /** Regla de negocio o validación de entrada incumplida. */
 class HrValidationException(message: String) : HrException(message)
+/** Dependencia externa (p. ej. almacenamiento de documentos) no configurada o no disponible. */
+class HrUnavailableException(message: String, cause: Throwable? = null) : HrException(message) {
+    init { cause?.let { initCause(it) } }
+}

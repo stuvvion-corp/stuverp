@@ -8,6 +8,8 @@ import org.stuvvion.stuverp.core.model.hr.org.CostCenter
 import org.stuvvion.stuverp.core.model.hr.org.OrgUnit
 import org.stuvvion.stuverp.core.model.hr.org.Position
 import org.stuvvion.stuverp.core.model.hr.employee.BankAccount
+import org.stuvvion.stuverp.core.model.hr.employee.DocumentVersion
+import org.stuvvion.stuverp.core.model.hr.employee.EmployeeDocument
 import org.stuvvion.stuverp.core.model.hr.employee.Certification
 import org.stuvvion.stuverp.core.model.hr.employee.Education
 import org.stuvvion.stuverp.core.model.hr.employee.EmergencyContact
@@ -114,4 +116,23 @@ interface EmployeeProfileRepositoryPort {
 interface FieldCipherPort {
     fun encrypt(plain: String, context: String): String
     fun decrypt(cipherText: String, context: String): String
+}
+
+interface EmployeeDocumentRepositoryPort {
+    suspend fun find(tenantId: UUID, employeeId: UUID, documentId: UUID): EmployeeDocument?
+    suspend fun list(tenantId: UUID, employeeId: UUID, includeArchived: Boolean): List<EmployeeDocument>
+    suspend fun insert(document: EmployeeDocument)
+    /** Avanza la versión vigente si coincide con [expectedVersion]; false en conflicto. */
+    suspend fun advanceVersion(tenantId: UUID, documentId: UUID, expectedVersion: Int, at: Instant): Boolean
+    suspend fun setArchived(tenantId: UUID, documentId: UUID, archived: Boolean, at: Instant)
+    suspend fun versions(tenantId: UUID, documentId: UUID): List<DocumentVersion>
+    suspend fun version(tenantId: UUID, documentId: UUID, version: Int): DocumentVersion?
+    suspend fun insertVersion(version: DocumentVersion)
+}
+
+/** Almacén de objetos (S3 o compatible). Las claves las genera el servicio; nunca vienen del cliente. */
+interface DocumentStoragePort {
+    suspend fun put(key: String, contentType: String, bytes: ByteArray, sha256Hex: String)
+    suspend fun get(key: String): ByteArray
+    suspend fun delete(key: String)
 }

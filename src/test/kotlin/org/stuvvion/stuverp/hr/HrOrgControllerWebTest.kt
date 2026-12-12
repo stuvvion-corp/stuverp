@@ -12,6 +12,7 @@ import org.stuvvion.stuverp.application.rest.hr.HrAccessController
 import org.stuvvion.stuverp.application.rest.hr.HrExceptionHandler
 import org.stuvvion.stuverp.application.rest.hr.HrOrgController
 import org.stuvvion.stuverp.application.rest.hr.EmployeeFileController
+import org.stuvvion.stuverp.application.rest.hr.EmployeeDocumentController
 import org.stuvvion.stuverp.core.service.hr.employee.EmployeeFileService
 import org.stuvvion.stuverp.core.service.hr.access.HrAccessService
 import org.stuvvion.stuverp.core.service.hr.access.HrAuditQueryService
@@ -30,13 +31,14 @@ class HrOrgControllerWebTest {
     private val file = InMemoryEmployeeFile()
     private val service = OrgStructureService(access, repo, file, audit, DirectUnitOfWork)
     private val employees = EmployeeFileService(access, file, repo, file, audit, DirectUnitOfWork)
+    private val documents = org.stuvvion.stuverp.core.service.hr.employee.EmployeeDocumentService(access, file, InMemoryDocuments(), InMemoryStorage(), audit, DirectUnitOfWork)
 
     private fun client(role: String, org: UUID? = tenant, sub: String = UUID.randomUUID().toString()): WebTestClient {
         val claims = buildMap<String, Any> { put("sub", sub); put("role", role); org?.let { put("org_id", it.toString()) } }
         val jwt = Jwt("t", Instant.now(), Instant.now().plusSeconds(300), mapOf("alg" to "RS256"), claims)
         val auth = JwtAuthenticationToken(jwt, listOf(SimpleGrantedAuthority("ROLE_$role")), sub)
         return WebTestClient.bindToController(HrOrgController(service), HrAccessController(access, HrAuditQueryService(access, audit)),
-            EmployeeFileController(employees))
+            EmployeeFileController(employees), EmployeeDocumentController(documents))
             .controllerAdvice(HrExceptionHandler())
             .webFilter<WebTestClient.ControllerSpec>(WebFilter { ex, chain ->
                 chain.filter(ex).contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))
@@ -111,5 +113,30 @@ class HrOrgControllerWebTest {
             .expectBody().jsonPath("$.baseSalary").doesNotExist().jsonPath("$.idNumber").isEqualTo("1710034065")
         owner.get().uri("/api/v1/hr/employees/$emp/assignments").exchange().expectStatus().isOk
             .expectBody().jsonPath("$[0].reason").isEqualTo("HIRE")
+    }
+
+    @Test
+    fun `subida multipart y descarga de documento`() {
+        val owner = client("OWNER")
+        val ts = Instant.now()
+        val emp = UUID.randomUUID()
+        file.employees[emp] = org.stuvvion.stuverp.core.model.hr.employee.EmployeeRecord(emp, tenant,
+            org.stuvvion.stuverp.core.model.hr.employee.IdType.CEDULA, "1710034065", "Ana", "Paz", null, null, null, null, null, null,
+            java.time.LocalDate.of(2026, 1, 5), org.stuvvion.stuverp.core.model.hr.employee.EmployeeStatus.ACTIVE, null, null, null,
+            java.math.BigDecimal.TEN, 0, ts, ts)
+        val parts = org.springframework.http.client.MultipartBodyBuilder().apply {
+            part("file", object : org.springframework.core.io.ByteArrayResource(PDF_BYTES) { override fun getFilename() = "contrato.pdf" })
+                .contentType(MediaType.APPLICATION_PDF)
+        }.build()
+        val body = owner.post().uri("/api/v1/hr/employees/$emp/documents?category=CONTRACT&title=Contrato")
+            .contentType(MediaType.MULTIPART_FORM_DATA).body(org.springframework.web.reactive.function.BodyInserters.fromMultipartData(parts))
+            .exchange().expectStatus().isCreated.expectBody()
+            .jsonPath("$.version.version").isEqualTo(1).jsonPath("$.version.storageKey").doesNotExist()
+            .returnResult().responseBody!!
+        val docId = Regex("\"document\":\\{\"id\":\"([0-9a-f-]{36})\"").find(String(body))!!.groupValues[1]
+        owner.get().uri("/api/v1/hr/employees/$emp/documents/$docId/content").exchange().expectStatus().isOk
+            .expectHeader().contentType(MediaType.APPLICATION_PDF)
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+            .expectBody().consumeWith { kotlin.test.assertContentEquals(PDF_BYTES, it.responseBody) }
     }
 }
