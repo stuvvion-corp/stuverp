@@ -9,6 +9,8 @@ enum class HrPermission {
     /** Ver/editar remuneración: permiso por campo, separado del expediente. */
     COMPENSATION_READ, COMPENSATION_WRITE,
     AUDIT_READ,
+    /** Datos bancarios: ver número completo / registrar cuenta. Solo HR_ADMIN y OWNER. */
+    BANKING_READ, BANKING_WRITE,
     /** Asignar/revocar roles de RR. HH. */
     ACCESS_ADMIN,
 }

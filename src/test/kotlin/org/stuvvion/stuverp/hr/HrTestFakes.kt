@@ -140,3 +140,28 @@ class InMemoryOrgRepo : OrgStructureRepositoryPort {
         return position.copy(version = expectedVersion + 1).also { positions[it.id] = it }
     }
 }
+
+class InMemoryProfile : EmployeeProfileRepositoryPort {
+    val education = mutableListOf<Education>()
+    val certs = mutableListOf<Certification>()
+    val banks = mutableListOf<BankAccount>()
+    override suspend fun education(tenantId: UUID, employeeId: UUID) = education.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun insertEducation(e: Education) { education += e }
+    override suspend fun deleteEducation(tenantId: UUID, employeeId: UUID, id: UUID) =
+        education.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.id == id }?.also { education.remove(it) }
+    override suspend fun certifications(tenantId: UUID, employeeId: UUID) = certs.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun certificationsExpiringBy(tenantId: UUID, until: java.time.LocalDate) =
+        certs.filter { it.tenantId == tenantId && it.expiresOn != null && !it.expiresOn.isAfter(until) }.sortedBy { it.expiresOn }
+    override suspend fun insertCertification(c: Certification) { certs += c }
+    override suspend fun deleteCertification(tenantId: UUID, employeeId: UUID, id: UUID) =
+        certs.firstOrNull { it.tenantId == tenantId && it.employeeId == employeeId && it.id == id }?.also { certs.remove(it) }
+    override suspend fun bankAccounts(tenantId: UUID, employeeId: UUID) = banks.filter { it.tenantId == tenantId && it.employeeId == employeeId }
+    override suspend fun activeBankAccount(tenantId: UUID, employeeId: UUID) = bankAccounts(tenantId, employeeId).firstOrNull { it.active }
+    override suspend fun insertBankAccount(a: BankAccount) { banks += a }
+    override suspend fun deactivateBankAccount(tenantId: UUID, id: UUID, at: Instant) {
+        val i = banks.indexOfFirst { it.id == id && it.tenantId == tenantId && it.active }
+        check(i >= 0); banks[i] = banks[i].copy(active = false, deactivatedAt = at)
+    }
+}
+
+const val TEST_HR_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes, solo tests

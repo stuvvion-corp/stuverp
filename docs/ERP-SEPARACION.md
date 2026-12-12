@@ -66,3 +66,4 @@ Verificación estática: `check_imports.py` → 0 imports colgantes (el original
 | ERP-F-21 | Alta | `AttendanceService.punchIn/punchOut` no validan tenant del empleado/registro | Abierto (mitigado: requiere `EMPLOYEE_WRITE`) → submódulo asistencia |
 | ERP-F-22 | Media | `EinvoicingApplicationTests.contextLoads` falla sin infraestructura completa (R2DBC_URL, Redis, Kafka, IA); `processTestAot` impedía ejecutar cualquier test | AOT de tests desactivado salvo `-PaotTests`; contextLoads sigue fallando (preexistente) |
 | ERP-F-23 | Baja | Toolchain Java 24 (no LTS, sin soporte) | Cambiado a Java 25 LTS (build y Dockerfile) |
+| ERP-F-24 | Media | `EncryptionService` usa `Cipher.getInstance("AES")` (ECB, sin IV ni integridad) y trunca la clave de texto | Abierto (sin usos actuales); RR. HH. usa `AesGcmFieldCipher`. Migrar o retirar |

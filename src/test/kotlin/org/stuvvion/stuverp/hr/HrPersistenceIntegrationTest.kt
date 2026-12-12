@@ -29,10 +29,12 @@ import org.stuvvion.stuverp.infrastructure.persistence.adapters.EmployeePersiste
 import org.stuvvion.stuverp.core.model.hr.employee.*
 import org.stuvvion.stuverp.core.service.hr.employee.*
 import java.time.LocalDate
+import org.stuvvion.stuverp.core.model.hr.employee.EducationLevel
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.math.BigDecimal
+import org.stuvvion.stuverp.infrastructure.security.hr.AesGcmFieldCipher
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -210,5 +212,34 @@ class HrPersistenceIntegrationTest {
         assertThrows<org.stuvvion.stuverp.core.model.hr.HrValidationException> {
             services(UUID.randomUUID()).createUnit(company("MGR2").copy(managerEmployeeId = emp))
         }
+    }
+
+    @Test
+    fun `formacion, certificaciones y cuenta bancaria cifrada en PostgreSQL`() = runTest {
+        val tenant = UUID.randomUUID()
+        val org = services(tenant)
+        val c = org.createUnit(company("PRF"))
+        val p = org.createPosition(PositionCommand(c.id, "AN", "Analista", null, null, null, null, 1, null, null))
+        val e = employeeService(tenant).hire(HireCommand(personal("1710034065"), LocalDate.of(2026, 1, 5), p.id, null, BigDecimal("900"), null))
+        val access = HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow)
+        val profile = R2dbcEmployeeProfileAdapter(db)
+        val svc = EmployeeProfileService(access, R2dbcEmployeeFileAdapter(db), profile,
+            AesGcmFieldCipher(TEST_HR_KEY), audit, uow)
+        svc.addEducation(e.id, EducationCommand(EducationLevel.BACHELOR, "UCE", "Ingeniería", null, LocalDate.of(2008, 1, 1), LocalDate.of(2013, 1, 1), true, null))
+        svc.addCertification(e.id, CertificationCommand("PMP", "PMI", null, LocalDate.now().minusYears(1), LocalDate.now().plusDays(3)))
+        assertEquals(1, svc.education(e.id).size)
+        assertEquals(listOf("PMP"), svc.expiringCertifications(7).map { it.name })
+
+        svc.setBankAccount(e.id, BankAccountCommand("Banco Guayaquil", BankAccountType.SAVINGS, "0011223344", "Ana Paz"))
+        svc.setBankAccount(e.id, BankAccountCommand("Produbanco", BankAccountType.CHECKING, "5566778899", "Ana Paz"))
+        val raw = db.sql("SELECT account_number_enc FROM hr_employee_bank_accounts WHERE employee_id = :e").bind("e", e.id)
+            .map { r -> r.get(0, String::class.java)!! }.all().collectList().block()!!
+        assertEquals(2, raw.size)
+        assertTrue(raw.none { it.contains("0011223344") || it.contains("5566778899") })
+        assertEquals("5566778899", svc.revealBankAccount(e.id).accountNumber)
+        assertEquals(1, svc.bankAccounts(e.id).count { it.active })
+        // Índice parcial: una sola cuenta activa por colaborador.
+        val active = profile.activeBankAccount(tenant, e.id)!!
+        assertThrows<Exception> { profile.insertBankAccount(active.copy(id = UUID.randomUUID())) }
     }
 }

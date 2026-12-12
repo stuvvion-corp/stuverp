@@ -143,3 +143,57 @@ CREATE TABLE IF NOT EXISTS hr_emergency_contacts (
     created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ix_hr_contacts_employee ON hr_emergency_contacts (tenant_id, employee_id);
+
+-- =====================================================================
+-- Formación, certificaciones y datos bancarios (sección 4.3).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_employee_education (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    employee_id   UUID          NOT NULL REFERENCES employees(id),
+    level         VARCHAR(20)   NOT NULL,
+    institution   VARCHAR(200)  NOT NULL,
+    title         VARCHAR(200)  NOT NULL,
+    field         VARCHAR(150),
+    start_date    DATE,
+    end_date      DATE,
+    completed     BOOLEAN       NOT NULL DEFAULT FALSE,
+    registration_number VARCHAR(60),
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_edu_dates CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_edu_employee ON hr_employee_education (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_employee_certifications (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    employee_id   UUID          NOT NULL REFERENCES employees(id),
+    name          VARCHAR(200)  NOT NULL,
+    issuer        VARCHAR(200)  NOT NULL,
+    credential_id VARCHAR(100),
+    issued_on     DATE          NOT NULL,
+    expires_on    DATE,
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_cert_dates CHECK (expires_on IS NULL OR expires_on >= issued_on)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_cert_employee ON hr_employee_certifications (tenant_id, employee_id);
+CREATE INDEX IF NOT EXISTS ix_hr_cert_expiry ON hr_employee_certifications (tenant_id, expires_on);
+
+-- Número de cuenta cifrado (AES-256-GCM, AAD = tenant|empleado); solo se guardan en claro los 4 últimos dígitos.
+CREATE TABLE IF NOT EXISTS hr_employee_bank_accounts (
+    id                 UUID          PRIMARY KEY,
+    tenant_id          UUID          NOT NULL,
+    employee_id        UUID          NOT NULL REFERENCES employees(id),
+    bank_name          VARCHAR(150)  NOT NULL,
+    account_type       VARCHAR(12)   NOT NULL,
+    account_number_enc TEXT          NOT NULL,
+    account_last4      VARCHAR(4)    NOT NULL,
+    holder_name        VARCHAR(150)  NOT NULL,
+    active             BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_by         UUID          NOT NULL,
+    created_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    deactivated_at     TIMESTAMPTZ,
+    CONSTRAINT ck_hr_bank_type CHECK (account_type IN ('SAVINGS','CHECKING'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_bank_active ON hr_employee_bank_accounts (employee_id) WHERE active;
+CREATE INDEX IF NOT EXISTS ix_hr_bank_employee ON hr_employee_bank_accounts (tenant_id, employee_id);
