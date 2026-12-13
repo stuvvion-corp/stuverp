@@ -31,6 +31,7 @@ import org.stuvvion.stuverp.core.model.hr.recruitment.*
 import org.stuvvion.stuverp.core.model.hr.performance.*
 import org.stuvvion.stuverp.core.model.hr.development.*
 import org.stuvvion.stuverp.core.model.hr.relations.*
+import org.stuvvion.stuverp.core.model.hr.ai.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -504,4 +505,35 @@ interface HrRelationsRepositoryPort {
     suspend fun register(tenantId: UUID, eventId: UUID, employeeId: UUID, at: Instant): Boolean
     suspend fun unregister(tenantId: UUID, eventId: UUID, employeeId: UUID): Boolean
     suspend fun registrations(tenantId: UUID, eventId: UUID): List<UUID>
+}
+
+/** Solicitud a un modelo de lenguaje, independiente del proveedor. */
+data class LlmRequest(val system: String, val user: String, val maxOutputTokens: Int, val model: String?)
+
+data class LlmResult(val text: String, val model: String?, val inputTokens: Long, val outputTokens: Long)
+
+/** Proveedor de IA (adaptador). Cambiar de proveedor o modelo no toca la lógica de negocio. */
+interface LlmPort {
+    val provider: String
+    /** @throws Exception si el proveedor no está configurado o falla; el servicio lo registra y responde 503. */
+    suspend fun complete(request: LlmRequest): LlmResult
+}
+
+/** Extrae texto plano de un documento (PDF con capa de texto). */
+interface DocumentTextExtractorPort {
+    fun extract(contentType: String, bytes: ByteArray, maxChars: Int): String
+}
+
+interface HrAiRepositoryPort {
+    suspend fun policy(tenantId: UUID): AiTenantPolicy?
+    suspend fun savePolicy(p: AiTenantPolicy, expectedVersion: Long?): AiTenantPolicy?
+    suspend fun insertRun(r: AiRun)
+    suspend fun usageSince(tenantId: UUID, userId: UUID?, since: Instant): AiUsage
+    suspend fun usageByFeature(tenantId: UUID, since: Instant): Map<AiFeature, AiUsage>
+    suspend fun runs(tenantId: UUID, since: Instant, limit: Int): List<AiRun>
+    suspend fun insertSuggestion(s: AiSuggestion)
+    suspend fun findSuggestion(tenantId: UUID, id: UUID): AiSuggestion?
+    suspend fun pendingSuggestion(tenantId: UUID, feature: AiFeature, subjectId: UUID, inputSha256: String): AiSuggestion?
+    suspend fun suggestions(tenantId: UUID, subjectType: String?, subjectId: UUID?, status: SuggestionStatus?): List<AiSuggestion>
+    suspend fun updateSuggestion(s: AiSuggestion, expectedVersion: Long): AiSuggestion?
 }

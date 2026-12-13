@@ -35,6 +35,8 @@ enum class HrPermission {
     CASE_MANAGE,
     /** Procesos disciplinarios: abrir/notificar y resolver/decidir apelaciones (separados). */
     DISCIPLINARY_MANAGE, DISCIPLINARY_RESOLVE,
+    /** IA: configurar política del tenant (habilitación, modelo, límites, precios) y consultar consumo y trazas. */
+    AI_ADMIN,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */

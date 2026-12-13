@@ -1396,3 +1396,69 @@ CREATE TABLE IF NOT EXISTS hr_event_registrations (
     registered_at TIMESTAMPTZ  NOT NULL,
     PRIMARY KEY (tenant_id, event_id, employee_id)
 );
+
+-- ---------------- IA con supervisión humana (incremento 15) ----------------
+
+CREATE TABLE IF NOT EXISTS hr_ai_policies (
+    tenant_id              UUID           PRIMARY KEY,
+    enabled                BOOLEAN        NOT NULL,
+    features               JSONB          NOT NULL,
+    model                  VARCHAR(100),
+    monthly_token_limit    BIGINT         NOT NULL,
+    user_daily_token_limit BIGINT         NOT NULL,
+    input_cost_per_mtok    NUMERIC(12,4)  NOT NULL,
+    output_cost_per_mtok   NUMERIC(12,4)  NOT NULL,
+    updated_by             UUID           NOT NULL,
+    version                BIGINT         NOT NULL DEFAULT 0,
+    updated_at             TIMESTAMPTZ    NOT NULL,
+    CONSTRAINT ck_hr_ai_limits CHECK (monthly_token_limit >= 0 AND user_daily_token_limit >= 0 AND user_daily_token_limit <= monthly_token_limit),
+    CONSTRAINT ck_hr_ai_costs CHECK (input_cost_per_mtok >= 0 AND output_cost_per_mtok >= 0)
+);
+
+-- Traza append-only: huella SHA-256 del insumo, nunca el insumo ni la respuesta.
+CREATE TABLE IF NOT EXISTS hr_ai_runs (
+    id             UUID           PRIMARY KEY,
+    tenant_id      UUID           NOT NULL,
+    user_id        UUID           NOT NULL,
+    feature        VARCHAR(20)    NOT NULL,
+    prompt_version VARCHAR(40)    NOT NULL,
+    provider       VARCHAR(40)    NOT NULL,
+    model          VARCHAR(100),
+    input_tokens   BIGINT         NOT NULL,
+    output_tokens  BIGINT         NOT NULL,
+    cost_usd       NUMERIC(14,6)  NOT NULL,
+    status         VARCHAR(20)    NOT NULL,
+    latency_ms     BIGINT         NOT NULL,
+    subject_type   VARCHAR(20),
+    subject_id     UUID,
+    input_sha256   CHAR(64)       NOT NULL,
+    error          VARCHAR(200),
+    created_at     TIMESTAMPTZ    NOT NULL,
+    CONSTRAINT ck_hr_ai_run_status CHECK (status IN ('SUCCEEDED','FAILED','REJECTED_OUTPUT')),
+    CONSTRAINT ck_hr_ai_run_tokens CHECK (input_tokens >= 0 AND output_tokens >= 0)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_runs_tenant ON hr_ai_runs (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_runs_user ON hr_ai_runs (tenant_id, user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS hr_ai_suggestions (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    run_id         UUID          NOT NULL REFERENCES hr_ai_runs(id),
+    feature        VARCHAR(20)   NOT NULL,
+    subject_type   VARCHAR(20)   NOT NULL,
+    subject_id     UUID          NOT NULL,
+    input_sha256   CHAR(64)      NOT NULL,
+    content        TEXT          NOT NULL,
+    status         VARCHAR(20)   NOT NULL,
+    requested_by   UUID          NOT NULL,
+    reviewed_by    UUID,
+    reviewed_at    TIMESTAMPTZ,
+    review_note    VARCHAR(2000),
+    final_content  TEXT,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT ck_hr_ai_sugg_status CHECK (status IN ('PENDING_REVIEW','ACCEPTED','EDITED','REJECTED')),
+    CONSTRAINT ck_hr_ai_sugg_review CHECK ((status = 'PENDING_REVIEW') = (reviewed_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_subject ON hr_ai_suggestions (tenant_id, subject_type, subject_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_pending ON hr_ai_suggestions (tenant_id, feature, subject_id, input_sha256) WHERE status = 'PENDING_REVIEW';

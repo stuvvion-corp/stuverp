@@ -476,6 +476,12 @@ class DevelopmentService(
         return EnrollmentView(e, s, loadCourse(actor, s.courseId))
     }
 
+    internal suspend fun isDirectManager(actor: HrActor, employeeId: UUID): Boolean {
+        val emp = employees.find(actor.tenantId, employeeId) ?: return false
+        val me = employees.findIdByUser(actor.tenantId, actor.userId) ?: return false
+        return emp.managerId == me
+    }
+
     private suspend fun ensureCanManage(actor: HrActor, emp: EmployeeRecord) {
         if (actor.can(HrPermission.DEVELOPMENT_WRITE)) return
         val me = employees.findIdByUser(actor.tenantId, actor.userId)

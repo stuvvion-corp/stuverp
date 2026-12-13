@@ -57,6 +57,7 @@ import org.stuvvion.stuverp.infrastructure.security.hr.AesGcmFieldCipher
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -826,5 +827,42 @@ class HrPersistenceIntegrationTest {
         assertEquals(1, rel.events(tenant, start.minusSeconds(10), start.plusSeconds(10)).size)
         assertNull(rel.findPublication(UUID.randomUUID(), v2.id))
         assertTrue(rel.cases(UUID.randomUUID(), null).isEmpty())
+    }
+
+    @Test
+    fun `IA en PostgreSQL - politica versionada, trazas con costo, consumo y propuestas revisadas`() = runTest {
+        val ai = R2dbcHrAiAdapter(db)
+        val t = UUID.randomUUID(); val u = UUID.randomUUID(); val now = Instant.now()
+        val p0 = org.stuvvion.stuverp.core.model.hr.ai.AiTenantPolicy(t, true, setOf(org.stuvvion.stuverp.core.model.hr.ai.AiFeature.POLICY_QA,
+            org.stuvvion.stuverp.core.model.hr.ai.AiFeature.CV_EXTRACTION), "m-1", 100_000, 10_000, BigDecimal("4"), BigDecimal("20"), u, 0, now)
+        assertEquals(0, ai.savePolicy(p0, null)!!.version)
+        assertNull(ai.savePolicy(p0, null))
+        assertNull(ai.savePolicy(p0, 5))
+        assertEquals(1, ai.savePolicy(p0.copy(model = null), 0)!!.version)
+        val loaded = ai.policy(t)!!
+        assertEquals(p0.features, loaded.features); assertNull(loaded.model); assertEquals(0, BigDecimal("4").compareTo(loaded.inputCostPerMTok))
+        fun run(status: org.stuvvion.stuverp.core.model.hr.ai.AiRunStatus, user: UUID) = org.stuvvion.stuverp.core.model.hr.ai.AiRun(UUID.randomUUID(), t, user,
+            org.stuvvion.stuverp.core.model.hr.ai.AiFeature.CV_EXTRACTION, "cv@1", "fake", "m-1", 1000, 200, p0.cost(1000, 200), status, 12, "CANDIDATE",
+            UUID.randomUUID(), "a".repeat(64), null, now)
+        val r1 = run(org.stuvvion.stuverp.core.model.hr.ai.AiRunStatus.SUCCEEDED, u)
+        ai.insertRun(r1); ai.insertRun(run(org.stuvvion.stuverp.core.model.hr.ai.AiRunStatus.FAILED, UUID.randomUUID()))
+        val usage = ai.usageSince(t, null, now.minusSeconds(60))
+        assertEquals(2000, usage.inputTokens); assertEquals(2, usage.runs); assertEquals(0, BigDecimal("0.016").compareTo(usage.costUsd))
+        assertEquals(1, ai.usageSince(t, u, now.minusSeconds(60)).runs)
+        assertEquals(0, ai.usageSince(t, u, now.plusSeconds(60)).runs)
+        assertEquals(2, ai.usageByFeature(t, now.minusSeconds(60))[org.stuvvion.stuverp.core.model.hr.ai.AiFeature.CV_EXTRACTION]!!.runs)
+        assertEquals(2, ai.runs(t, now.minusSeconds(60), 10).size)
+        val s = org.stuvvion.stuverp.core.model.hr.ai.AiSuggestion(UUID.randomUUID(), t, r1.id, r1.feature, "CANDIDATE", r1.subjectId!!, "b".repeat(64), "{}",
+            org.stuvvion.stuverp.core.model.hr.ai.SuggestionStatus.PENDING_REVIEW, u, null, null, null, null, 0, now)
+        ai.insertSuggestion(s)
+        assertEquals(s.id, ai.pendingSuggestion(t, r1.feature, r1.subjectId!!, "b".repeat(64))!!.id)
+        val reviewed = s.copy(status = org.stuvvion.stuverp.core.model.hr.ai.SuggestionStatus.ACCEPTED, reviewedBy = u, reviewedAt = now, finalContent = "{}")
+        assertEquals(1, ai.updateSuggestion(reviewed, 0)!!.version)
+        assertNull(ai.updateSuggestion(reviewed, 0))
+        assertNull(ai.pendingSuggestion(t, r1.feature, r1.subjectId!!, "b".repeat(64)))
+        assertEquals(1, ai.suggestions(t, "CANDIDATE", null, org.stuvvion.stuverp.core.model.hr.ai.SuggestionStatus.ACCEPTED).size)
+        assertNull(ai.findSuggestion(UUID.randomUUID(), s.id))
+        // CHECK: una propuesta revisada exige revisor.
+        assertFails { ai.updateSuggestion(s.copy(id = s.id, status = org.stuvvion.stuverp.core.model.hr.ai.SuggestionStatus.REJECTED, reviewedBy = null), 1) }
     }
 }
