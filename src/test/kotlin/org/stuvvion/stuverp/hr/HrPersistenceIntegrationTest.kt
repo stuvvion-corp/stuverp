@@ -609,4 +609,45 @@ class HrPersistenceIntegrationTest {
         assertNull(rec.findCandidate(UUID.randomUUID(), cand.id))
         assertTrue(rec.applicationsByVacancy(UUID.randomUUID(), v.id).isEmpty())
     }
+
+    @Test
+    fun `desempeno en PostgreSQL - ciclo, metas, evaluacion 360, calibracion y plan`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("PRF"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "DEV", "Desarrollador", null, null, null, null, 5, null, null))
+        val user = UUID.randomUUID()
+        val acc = HrAccessService(FakePrincipal(AuthenticatedPrincipal(user, tenant, "OWNER")), grants, audit, uow)
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val empSvc = EmployeeFileService(acc, fileAdapter, repo, R2dbcHrEmployeeLookupAdapter(db), audit, uow)
+        val boss = empSvc.hire(HireCommand(personal("1710034065"), LocalDate.of(2024, 1, 5), p.id, null, BigDecimal("2000"), null))
+        val ana = empSvc.hire(HireCommand(personal("0912345675"), LocalDate.of(2024, 1, 5), p.id, boss.id, BigDecimal("1000"), null))
+        fileAdapter.setUser(tenant, boss.id, user)
+        val perf = R2dbcHrPerformanceAdapter(db)
+        val svc = org.stuvvion.stuverp.core.service.hr.performance.PerformanceService(acc, fileAdapter, repo, perf, audit, uow)
+        val cycle = svc.openCycle(svc.createCycle(org.stuvvion.stuverp.core.service.hr.performance.CycleCommand("2026", org.stuvvion.stuverp.core.model.hr.performance.ReviewModel.REVIEW_180,
+            LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), 50, mapOf(org.stuvvion.stuverp.core.model.hr.performance.Relation.MANAGER to 100), 2, 60, 80, listOf("Calidad"))).id, 0)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.performance.Relation.MANAGER, perf.findCycle(tenant, cycle.id)!!.relationWeights.keys.single())
+        val kpi = svc.defineKpi(org.stuvvion.stuverp.core.service.hr.performance.KpiCommand(p.id, "DEF", "Defectos", "%", BigDecimal("100")))
+        val g = svc.createGoal(org.stuvvion.stuverp.core.service.hr.performance.GoalCommand(cycle.id, ana.id, null, null, kpi.id, "Calidad", null, "", BigDecimal("100"), 100))
+        val g2 = svc.updateGoalProgress(g.id, 0, BigDecimal("60"), org.stuvvion.stuverp.core.model.hr.performance.GoalStatus.ACTIVE)
+        assertEquals(1, g2.version)
+        val review = svc.startReviews(cycle.id, listOf(org.stuvvion.stuverp.core.service.hr.performance.ReviewSetup(ana.id))).single()
+        assertEquals(1, perf.responsesByReview(tenant, review.id).count { it.reviewerId == boss.id })
+        svc.submit(svc.myPending().single().response.id, mapOf("Calidad" to 4), "Bien")
+        val detail = svc.review(review.id)
+        assertEquals(BigDecimal("70.00"), detail.result.suggested) // metas 60 %, competencias 80 % ⇒ 0.5×60 + 0.5×80
+        val cal = svc.calibrate(review.id, 0, org.stuvvion.stuverp.core.service.hr.performance.CalibrationCommand(BigDecimal("70.00"), 2, null))
+        assertEquals(BigDecimal("70.00"), perf.findReview(tenant, review.id)!!.finalScore)
+        assertEquals(org.stuvvion.stuverp.core.service.hr.performance.PerformanceBand.MEDIUM, svc.talentMatrix(cycle.id).single().band)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.performance.CycleStatus.CLOSED, svc.closeCycle(cycle.id, 1).status)
+        val plan = svc.createPlan(org.stuvvion.stuverp.core.service.hr.performance.PlanCommand(ana.id, review.id, "Brecha", LocalDate.of(2026, 3, 1), LocalDate.of(2026, 5, 1),
+            listOf(org.stuvvion.stuverp.core.service.hr.performance.ActionCommand("Curso", LocalDate.of(2026, 4, 1)))))
+        svc.completeAction(plan.plan.id, plan.actions.single().id, "ok")
+        assertNotNull(perf.actions(tenant, plan.plan.id).single().doneAt)
+        assertEquals(1, svc.plans(ana.id).size)
+        assertEquals(cal.version, perf.findReview(tenant, review.id)!!.version)
+        assertNull(perf.findReview(UUID.randomUUID(), review.id))
+        assertTrue(perf.goalsByEmployee(UUID.randomUUID(), cycle.id, ana.id).isEmpty())
+    }
 }

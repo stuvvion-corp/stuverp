@@ -187,7 +187,7 @@ class RecruitmentServiceTest {
         assertThrows<HrConflictException> { service.anonymize(ana.id, "Solicitud del titular") } // postulación activa
         val app = repo.applications.values.first { it.candidateId == ana.id }
         service.withdraw(app.id, app.version, "Desiste")
-        repo.candidates[ana.id] = repo.candidates[ana.id]!!.copy(retentionUntil = LocalDate.now().minusDays(1))
+        repo.candidates[ana.id] = repo.candidates[ana.id]!!.copy(retentionUntil = LocalDate.now(java.time.ZoneId.of("America/Guayaquil")).minusDays(2))
         assertEquals(1, service.purgeExpired())
         val anon = repo.candidates[ana.id]!!
         assertTrue(anon.anonymized && anon.idNumber == null && anon.email == null && anon.competencies.isEmpty())
