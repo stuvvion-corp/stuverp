@@ -555,4 +555,58 @@ class HrPersistenceIntegrationTest {
         assertNull(repo.findContract(UUID.randomUUID(), ctr.id))
         assertTrue(repo.signers(UUID.randomUUID(), req.request.id).isEmpty())
     }
+
+    @Test
+    fun `reclutamiento en PostgreSQL - aprobaciones, pipeline, oferta y contratacion atomica`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("ATS"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "DEV", "Desarrollador", null, null, null, null, 2, null, null))
+        val acc = HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow)
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val empSvc = EmployeeFileService(acc, fileAdapter, repo, R2dbcHrEmployeeLookupAdapter(db), audit, uow)
+        val rec = R2dbcHrRecruitmentAdapter(db)
+        val svc = org.stuvvion.stuverp.core.service.hr.recruitment.RecruitmentService(acc, repo, rec, InMemoryStorage(), empSvc, audit, uow)
+        val R = org.stuvvion.stuverp.core.model.hr.recruitment.RequiredCompetency("Kotlin", 4)
+
+        // Una transacción externa que falla revierte también el alta anidada del expediente.
+        runCatching { uow.inTransaction { empSvc.hire(HireCommand(personal("0926687856"), LocalDate.of(2026, 1, 5), p.id, null, BigDecimal("900"), null)); error("x") } }
+        assertTrue(fileAdapter.list(tenant, EmployeeFilter(null, null, null, "0926687856", 10, 0)).isEmpty())
+
+        val r = svc.createRequisition(org.stuvvion.stuverp.core.service.hr.recruitment.RequisitionCommand(p.id, 1, "Reemplazo", "indefinido",
+            BigDecimal("1000"), BigDecimal("1400"), listOf(R)))
+        svc.submitRequisition(r.id, 0)
+        svc.approveRequisition(r.id, 1, org.stuvvion.stuverp.core.model.hr.recruitment.ApprovalStep.AREA, null)
+        val ok = svc.approveRequisition(r.id, 2, org.stuvvion.stuverp.core.model.hr.recruitment.ApprovalStep.BUDGET, null)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.recruitment.RequisitionStatus.APPROVED, rec.findRequisition(tenant, r.id)!!.status)
+        assertEquals(listOf(R), rec.findRequisition(tenant, r.id)!!.competencies)
+        assertNotNull(ok.budgetApprovedAt)
+        val v = svc.createVacancy(r.id, org.stuvvion.stuverp.core.service.hr.recruitment.VacancyCommand("Dev", null, null, 1, null, true)).vacancy
+        assertEquals(1, rec.openingsCommitted(tenant, r.id))
+        val cand = svc.registerCandidate(org.stuvvion.stuverp.core.service.hr.recruitment.CandidateCommand("Eva", "Ruiz", IdType.CEDULA, "1710034065",
+            "Eva@Mail.ec", null, "web", "Backend senior", listOf(org.stuvvion.stuverp.core.model.hr.recruitment.CandidateCompetency("Kotlin", 5))),
+            org.stuvvion.stuverp.core.service.hr.recruitment.ConsentCommand(true, "v1", 180))
+        assertEquals("eva@mail.ec", rec.findCandidate(tenant, cand.id)!!.email)
+        assertEquals(1, svc.searchCandidates("kotlin", 10, 0).size)
+        assertEquals(1, svc.searchCandidates("1710034065", 10, 0).size)
+        assertTrue(svc.searchCandidates("100%", 10, 0).isEmpty())
+        val app = svc.apply(v.id, cand.id, null)
+        svc.evaluate(app.id, org.stuvvion.stuverp.core.service.hr.recruitment.EvaluationCommand(
+            org.stuvvion.stuverp.core.model.hr.recruitment.EvaluationKind.TECHNICAL, BigDecimal("90.25"), mapOf("Diseño" to 5), "Sólida", null))
+        val offerStage = svc.stages().first { it.kind == org.stuvvion.stuverp.core.model.hr.recruitment.StageKind.OFFER }
+        val moved = svc.moveStage(app.id, 0, offerStage.id, null)
+        val o = svc.createOffer(app.id, org.stuvvion.stuverp.core.service.hr.recruitment.OfferCommand(BigDecimal("1300"), LocalDate.now(), null, null))
+        val ap = svc.decideOffer(o.id, 0, true, null)
+        svc.respondOffer(o.id, ap.version, true, null)
+        val hired = svc.hire(app.id, moved.version)
+        val detail = svc.application(app.id)
+        assertEquals(mapOf("Diseño" to 5), detail.evaluations.single().criteria)
+        assertEquals(BigDecimal("90.25"), detail.evaluations.single().score)
+        assertEquals(hired.employee.id, rec.findApplication(tenant, app.id)!!.employeeId)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.recruitment.VacancyStatus.FILLED, rec.findVacancy(tenant, v.id)!!.status)
+        assertEquals(EmployeeStatus.ACTIVE, fileAdapter.find(tenant, hired.employee.id)!!.status)
+        assertEquals(3, rec.events(tenant, app.id).size)
+        assertNull(rec.findCandidate(UUID.randomUUID(), cand.id))
+        assertTrue(rec.applicationsByVacancy(UUID.randomUUID(), v.id).isEmpty())
+    }
 }

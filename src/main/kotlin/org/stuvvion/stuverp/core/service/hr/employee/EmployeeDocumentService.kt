@@ -155,7 +155,7 @@ class EmployeeDocumentService(
         }
     }
 
-    private class CheckedFile(val fileName: String, val contentType: String, val bytes: ByteArray)
+    internal class CheckedFile(val fileName: String, val contentType: String, val bytes: ByteArray)
 
     companion object {
         const val MAX_BYTES = 10 * 1024 * 1024
@@ -168,7 +168,7 @@ class EmployeeDocumentService(
             "image/jpeg" to byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()),
         )
 
-        private fun validateFile(f: UploadedFile): CheckedFile {
+        internal fun validateFile(f: UploadedFile): CheckedFile {
             if (f.bytes.isEmpty()) throw HrValidationException("El archivo está vacío")
             if (f.bytes.size > MAX_BYTES) throw HrValidationException("El archivo supera ${MAX_BYTES / 1024 / 1024} MB")
             val type = f.contentType?.substringBefore(';')?.trim()?.lowercase()

@@ -27,6 +27,7 @@ import org.stuvvion.stuverp.core.model.hr.leave.*
 import org.stuvvion.stuverp.core.model.hr.payroll.*
 import org.stuvvion.stuverp.core.model.hr.offboarding.*
 import org.stuvvion.stuverp.core.model.hr.contract.*
+import org.stuvvion.stuverp.core.model.hr.recruitment.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -302,4 +303,47 @@ interface PdfRendererPort {
 /** Verificación criptográfica de firmas PDF (PAdES/CMS) contra las CA de confianza configuradas. */
 interface PdfSignatureVerifierPort {
     fun verify(pdf: ByteArray): PdfVerification
+}
+
+interface HrRecruitmentRepositoryPort {
+    suspend fun findRequisition(tenantId: UUID, id: UUID): JobRequisition?
+    suspend fun listRequisitions(tenantId: UUID, status: RequisitionStatus?): List<JobRequisition>
+    suspend fun insertRequisition(r: JobRequisition)
+    suspend fun updateRequisition(r: JobRequisition, expectedVersion: Long): JobRequisition?
+    suspend fun openingsCommitted(tenantId: UUID, requisitionId: UUID): Int
+
+    suspend fun findVacancy(tenantId: UUID, id: UUID): Vacancy?
+    suspend fun listVacancies(tenantId: UUID, status: VacancyStatus?): List<Vacancy>
+    suspend fun insertVacancy(v: Vacancy)
+    suspend fun updateVacancy(v: Vacancy, expectedVersion: Long): Vacancy?
+
+    suspend fun stages(tenantId: UUID): List<PipelineStage>
+    suspend fun insertStage(s: PipelineStage)
+    suspend fun updateStage(s: PipelineStage)
+
+    suspend fun findCandidate(tenantId: UUID, id: UUID): Candidate?
+    suspend fun searchCandidates(tenantId: UUID, text: String?, limit: Int, offset: Int): List<Candidate>
+    suspend fun candidateByIdNumber(tenantId: UUID, idNumber: String): Candidate?
+    suspend fun candidatesExpiredBy(tenantId: UUID, date: java.time.LocalDate): List<Candidate>
+    suspend fun insertCandidate(c: Candidate)
+    suspend fun updateCandidate(c: Candidate, expectedVersion: Long): Candidate?
+    suspend fun candidateDocuments(tenantId: UUID, candidateId: UUID): List<CandidateDocument>
+    suspend fun insertCandidateDocument(d: CandidateDocument)
+    suspend fun deleteCandidateDocuments(tenantId: UUID, candidateId: UUID): Int
+
+    suspend fun findApplication(tenantId: UUID, id: UUID): JobApplication?
+    suspend fun applicationsByVacancy(tenantId: UUID, vacancyId: UUID): List<JobApplication>
+    suspend fun applicationsByCandidate(tenantId: UUID, candidateId: UUID): List<JobApplication>
+    suspend fun insertApplication(a: JobApplication)
+    suspend fun updateApplication(a: JobApplication, expectedVersion: Long): JobApplication?
+    suspend fun events(tenantId: UUID, applicationId: UUID): List<ApplicationEvent>
+    suspend fun insertEvent(e: ApplicationEvent)
+
+    suspend fun evaluations(tenantId: UUID, applicationId: UUID): List<Evaluation>
+    suspend fun insertEvaluation(e: Evaluation)
+
+    suspend fun findOffer(tenantId: UUID, id: UUID): JobOffer?
+    suspend fun offersByApplication(tenantId: UUID, applicationId: UUID): List<JobOffer>
+    suspend fun insertOffer(o: JobOffer)
+    suspend fun updateOffer(o: JobOffer, expectedVersion: Long): JobOffer?
 }

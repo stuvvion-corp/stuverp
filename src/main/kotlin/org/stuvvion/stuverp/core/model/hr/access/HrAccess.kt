@@ -21,6 +21,8 @@ enum class HrPermission {
     OFFBOARDING_READ, OFFBOARDING_WRITE, OFFBOARDING_APPROVE,
     /** Contratos y documentos generados: plantillas, generación, solicitudes de firma y carga de firmados. */
     CONTRACT_READ, CONTRACT_WRITE,
+    /** Reclutamiento (ATS): consultar; gestionar vacantes, candidatos, pipeline, evaluaciones y ofertas; aprobar solicitudes y ofertas. */
+    RECRUITMENT_READ, RECRUITMENT_WRITE, RECRUITMENT_APPROVE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -39,9 +41,10 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.PAYROLL_READ, HrPermission.PAYROLL_WRITE,
             HrPermission.OFFBOARDING_READ, HrPermission.OFFBOARDING_WRITE,
             HrPermission.CONTRACT_READ, HrPermission.CONTRACT_WRITE,
+            HrPermission.RECRUITMENT_READ, HrPermission.RECRUITMENT_WRITE,
         )
     ),
-    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),
+    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ)),
     HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),
 }
 
