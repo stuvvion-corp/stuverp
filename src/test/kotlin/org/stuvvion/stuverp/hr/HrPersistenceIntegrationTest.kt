@@ -704,4 +704,127 @@ class HrPersistenceIntegrationTest {
         assertNull(devRepo.findCourse(UUID.randomUUID(), course.id))
         assertTrue(devRepo.enrollmentsByEmployee(UUID.randomUUID(), ana.id).isEmpty())
     }
+
+    @Test
+    fun `relaciones laborales en PostgreSQL - publicaciones, actas, solicitudes, denuncias, disciplinario, clima y eventos`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("REL"))
+        val p = orgSvc.createPosition(PositionCommand(c.id, "OP", "Operador", null, null, null, null, 9, null, null))
+        val ownerUser = UUID.randomUUID()
+        val principal = FakePrincipal(AuthenticatedPrincipal(ownerUser, tenant, "OWNER"))
+        val acc = HrAccessService(principal, grants, audit, uow)
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val empSvc = EmployeeFileService(acc, fileAdapter, repo, R2dbcHrEmployeeLookupAdapter(db), audit, uow)
+        val boss = empSvc.hire(HireCommand(personal("1710034065"), LocalDate.of(2024, 1, 5), p.id, null, BigDecimal("2000"), null))
+        val ana = empSvc.hire(HireCommand(personal("0912345675"), LocalDate.of(2024, 1, 5), p.id, boss.id, BigDecimal("1000"), null))
+        val luis = empSvc.hire(HireCommand(personal("0926687856"), LocalDate.of(2024, 1, 5), p.id, boss.id, BigDecimal("1000"), null))
+        val bossUser = UUID.randomUUID(); val anaUser = UUID.randomUUID(); val luisUser = UUID.randomUUID(); val resolver = UUID.randomUUID()
+        fileAdapter.setUser(tenant, boss.id, bossUser); fileAdapter.setUser(tenant, ana.id, anaUser); fileAdapter.setUser(tenant, luis.id, luisUser)
+        grants.grant(org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant(tenant, resolver, HrRole.HR_ADMIN, ownerUser, Instant.now()))
+        fun asUser(u: UUID, role: String = "MEMBER") { principal.principal = AuthenticatedPrincipal(u, tenant, role) }
+        val rel = R2dbcHrRelationsAdapter(db)
+        val inst = org.stuvvion.stuverp.core.service.hr.relations.InstitutionalService(acc, fileAdapter, repo, rel, audit, uow)
+        val labor = org.stuvvion.stuverp.core.service.hr.relations.LaborRelationsService(acc, fileAdapter, rel, audit, uow)
+        val eng = org.stuvvion.stuverp.core.service.hr.relations.EngagementService(acc, fileAdapter, repo, rel, audit, uow)
+        val R = org.stuvvion.stuverp.core.model.hr.relations.PublicationType.REGULATION
+
+        // Publicaciones: versión, audiencia por unidad, acuse y búsqueda con comodines escapados.
+        val v1 = inst.publish(inst.createPublication(org.stuvvion.stuverp.core.service.hr.relations.PublicationCommand(R, "RIT", "Reglamento", "Jornada 100% presencial",
+            org.stuvvion.stuverp.core.model.hr.relations.AudienceKind.ORG_UNITS, listOf(c.id), true, LocalDate.now())).id, 0)
+        val v2 = inst.publish(inst.createPublication(org.stuvvion.stuverp.core.service.hr.relations.PublicationCommand(R, "RIT", "Reglamento", "Jornada híbrida",
+            org.stuvvion.stuverp.core.model.hr.relations.AudienceKind.ORG_UNITS, listOf(c.id), true, LocalDate.now())).id, 0)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.relations.PublicationStatus.ARCHIVED, rel.findPublication(tenant, v1.id)!!.status)
+        assertEquals(listOf(c.id), rel.findPublication(tenant, v2.id)!!.audienceIds)
+        assertTrue(rel.searchPublished(tenant, listOf("100%"), 10).isEmpty())
+        assertEquals(listOf(v2.id), rel.searchPublished(tenant, listOf("híbrida"), 10).map { it.id })
+        asUser(anaUser)
+        inst.acknowledge(v2.id)
+        assertTrue(inst.inbox().single().acknowledged)
+        assertTrue(!rel.acknowledge(tenant, org.stuvvion.stuverp.core.model.hr.relations.Acknowledgement(v2.id, ana.id, Instant.now())))
+
+        // Comité y acta (jsonb de miembros y acuerdos).
+        asUser(ownerUser, "OWNER")
+        val com = inst.createCommittee(org.stuvvion.stuverp.core.service.hr.relations.CommitteeCommand("Paritario", null, listOf(
+            org.stuvvion.stuverp.core.model.hr.relations.CommitteeMember(boss.id, org.stuvvion.stuverp.core.model.hr.relations.CommitteeRole.CHAIR),
+            org.stuvvion.stuverp.core.model.hr.relations.CommitteeMember(ana.id, org.stuvvion.stuverp.core.model.hr.relations.CommitteeRole.SECRETARY))))
+        asUser(anaUser)
+        val m = inst.draftMinutes(org.stuvvion.stuverp.core.service.hr.relations.MinutesCommand(com.id, "Sesión", LocalDate.now(), listOf(boss.id, ana.id), "Agenda", null,
+            listOf(org.stuvvion.stuverp.core.model.hr.relations.Agreement("Capacitar", ana.id, LocalDate.now().plusDays(10)))))
+        asUser(bossUser)
+        inst.approveMinutes(m.id, 0)
+        assertEquals(ana.id, rel.findMinutes(tenant, m.id)!!.agreements.single().responsibleId)
+        assertNull(rel.updateMinutes(rel.findMinutes(tenant, m.id)!!, 1)) // aprobada: inmutable también en SQL
+
+        // Solicitud con decisiones en jsonb.
+        asUser(ownerUser, "OWNER")
+        val type = inst.createRequestType(org.stuvvion.stuverp.core.service.hr.relations.RequestTypeCommand("CERT", "Certificado", null,
+            listOf(org.stuvvion.stuverp.core.model.hr.relations.ApproverKind.DIRECT_MANAGER)))
+        asUser(anaUser)
+        val req = inst.submitRequest(type.id, "Certificado", "Banco")
+        asUser(bossUser)
+        inst.decideRequest(req.id, 0, true, "ok")
+        val stored = rel.findRequest(tenant, req.id)!!
+        assertEquals(org.stuvvion.stuverp.core.model.hr.relations.RequestStatus.APPROVED, stored.status)
+        assertEquals(bossUser, stored.decisions.single().decidedBy)
+
+        // Denuncia anónima: sin denunciante en la fila (CHECK) y seguimiento por código.
+        asUser(luisUser)
+        val receipt = labor.report(org.stuvvion.stuverp.core.service.hr.relations.ReportCommand(org.stuvvion.stuverp.core.model.hr.relations.ReportCategory.ETHICS, "Hechos", true, listOf(ana.id)))
+        val case = rel.findCaseByTracking(tenant, receipt.trackingCode)!!
+        assertNull(case.reporterEmployeeId)
+        asUser(ownerUser, "OWNER")
+        labor.assignInvestigators(case.id, 0, listOf(resolver))
+        asUser(resolver)
+        labor.addEntry(case.id, org.stuvvion.stuverp.core.model.hr.relations.EntryKind.MESSAGE_TO_REPORTER, "Pregunta")
+        asUser(luisUser)
+        labor.reporterMessage(receipt.trackingCode, receipt.accessKey, "Respuesta")
+        assertEquals(3, labor.followUp(receipt.trackingCode, receipt.accessKey).messages.size)
+        assertNull(rel.entries(tenant, org.stuvvion.stuverp.core.model.hr.relations.CaseKind.CONFIDENTIAL, case.id).last().authorId)
+
+        // Disciplinario completo (todas las columnas de la actualización).
+        asUser(ownerUser, "OWNER")
+        val d = labor.openDisciplinary(org.stuvvion.stuverp.core.service.hr.relations.DisciplinaryCommand(ana.id, "Hechos", org.stuvvion.stuverp.core.model.hr.relations.FaultSeverity.MINOR, v2.id, case.id))
+        val n = labor.notify(d.id, 0, 3)
+        asUser(anaUser)
+        val def = labor.submitDefense(d.id, n.version, "Descargo")
+        asUser(resolver)
+        val res = labor.resolveDisciplinary(d.id, def.version, org.stuvvion.stuverp.core.model.hr.relations.Sanction.VERBAL_WARNING, "Motivo", 2)
+        asUser(anaUser)
+        labor.appeal(d.id, res.version, "Apelo")
+        val resolver2 = UUID.randomUUID()
+        grants.grant(org.stuvvion.stuverp.core.model.hr.access.HrRoleGrant(tenant, resolver2, HrRole.HR_ADMIN, ownerUser, Instant.now()))
+        asUser(resolver2)
+        val closed = labor.decideAppeal(d.id, res.version + 1, true, "Se confirma")
+        val dd = rel.findDisciplinary(tenant, d.id)!!
+        assertEquals(org.stuvvion.stuverp.core.model.hr.relations.DisciplinaryStatus.CLOSED, dd.status)
+        assertEquals(true, dd.appealUpheld)
+        assertEquals(LocalDate.now().plusDays(2), dd.appealDeadline)
+        assertEquals(closed.version, dd.version)
+        assertEquals(5, rel.entries(tenant, org.stuvvion.stuverp.core.model.hr.relations.CaseKind.DISCIPLINARY, d.id).size)
+        asUser(ownerUser, "OWNER")
+
+        // Clima: participación y respuesta separadas.
+        val s = eng.createSurvey(org.stuvvion.stuverp.core.service.hr.relations.SurveyCommand("Clima", null,
+            listOf(org.stuvvion.stuverp.core.model.hr.relations.SurveyQuestion("q1", "Valorado", org.stuvvion.stuverp.core.model.hr.relations.QuestionType.LIKERT_5)), emptyList(), 3))
+        eng.openSurvey(s.id, 0)
+        for ((u, v) in listOf(anaUser to "5", luisUser to "4", bossUser to "3")) { asUser(u); eng.answer(s.id, mapOf("q1" to v)) }
+        asUser(ownerUser, "OWNER")
+        assertEquals(BigDecimal("4.00"), eng.results(s.id).questions.single().average)
+        assertEquals(3, rel.participationCount(tenant, s.id))
+
+        // Reconocimiento y evento.
+        asUser(anaUser)
+        eng.recognize(luis.id, "Equipo", "Gracias", true)
+        asUser(ownerUser, "OWNER")
+        val start = Instant.now().plusSeconds(86_400)
+        val ev = eng.createEvent(org.stuvvion.stuverp.core.service.hr.relations.EventCommand(org.stuvvion.stuverp.core.model.hr.relations.EventKind.WELLBEING, "Pausa", null, start, start.plusSeconds(3600), null, 5))
+        asUser(luisUser)
+        eng.register(ev.id)
+        assertEquals(1, eng.recognitionsOf(null).size)
+        assertEquals(listOf(luis.id), rel.registrations(tenant, ev.id))
+        assertEquals(1, rel.events(tenant, start.minusSeconds(10), start.plusSeconds(10)).size)
+        assertNull(rel.findPublication(UUID.randomUUID(), v2.id))
+        assertTrue(rel.cases(UUID.randomUUID(), null).isEmpty())
+    }
 }

@@ -30,6 +30,7 @@ import org.stuvvion.stuverp.core.model.hr.contract.*
 import org.stuvvion.stuverp.core.model.hr.recruitment.*
 import org.stuvvion.stuverp.core.model.hr.performance.*
 import org.stuvvion.stuverp.core.model.hr.development.*
+import org.stuvvion.stuverp.core.model.hr.relations.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -432,4 +433,75 @@ interface HrDevelopmentRepositoryPort {
     suspend fun candidates(tenantId: UUID, planId: UUID): List<SuccessionCandidate>
     suspend fun insertCandidate(c: SuccessionCandidate)
     suspend fun updateCandidate(c: SuccessionCandidate)
+}
+
+interface HrRelationsRepositoryPort {
+    suspend fun findPublication(tenantId: UUID, id: UUID): Publication?
+    suspend fun publications(tenantId: UUID, type: PublicationType?, status: PublicationStatus?): List<Publication>
+    suspend fun publicationsByCode(tenantId: UUID, code: String): List<Publication>
+    suspend fun insertPublication(p: Publication)
+    suspend fun updatePublication(p: Publication, expectedVersion: Long): Publication?
+    /** @return false si ya existía. */
+    suspend fun acknowledge(tenantId: UUID, a: Acknowledgement): Boolean
+    suspend fun acknowledgements(tenantId: UUID, publicationId: UUID): List<Acknowledgement>
+    suspend fun acknowledgedBy(tenantId: UUID, employeeId: UUID): Set<UUID>
+    /** Búsqueda de texto en publicaciones vigentes (PUBLISHED). */
+    suspend fun searchPublished(tenantId: UUID, terms: List<String>, limit: Int): List<Publication>
+
+    suspend fun findCommittee(tenantId: UUID, id: UUID): Committee?
+    suspend fun committees(tenantId: UUID, includeInactive: Boolean): List<Committee>
+    suspend fun insertCommittee(c: Committee)
+    suspend fun updateCommittee(c: Committee, expectedVersion: Long): Committee?
+    suspend fun findMinutes(tenantId: UUID, id: UUID): MeetingMinutes?
+    suspend fun minutes(tenantId: UUID, committeeId: UUID?): List<MeetingMinutes>
+    suspend fun insertMinutes(m: MeetingMinutes)
+    suspend fun updateMinutes(m: MeetingMinutes, expectedVersion: Long): MeetingMinutes?
+
+    suspend fun findRequestType(tenantId: UUID, id: UUID): RequestType?
+    suspend fun requestTypes(tenantId: UUID, includeInactive: Boolean): List<RequestType>
+    suspend fun requestTypeCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertRequestType(t: RequestType)
+    suspend fun updateRequestType(t: RequestType, expectedVersion: Long): RequestType?
+    suspend fun findRequest(tenantId: UUID, id: UUID): InstitutionalRequest?
+    suspend fun requestsByEmployee(tenantId: UUID, employeeId: UUID): List<InstitutionalRequest>
+    suspend fun pendingRequests(tenantId: UUID): List<InstitutionalRequest>
+    suspend fun insertRequest(r: InstitutionalRequest)
+    suspend fun updateRequest(r: InstitutionalRequest, expectedVersion: Long): InstitutionalRequest?
+
+    suspend fun findCase(tenantId: UUID, id: UUID): ConfidentialCase?
+    suspend fun findCaseByTracking(tenantId: UUID, trackingCode: String): ConfidentialCase?
+    suspend fun cases(tenantId: UUID, status: CaseStatus?): List<ConfidentialCase>
+    suspend fun casesByReporter(tenantId: UUID, employeeId: UUID): List<ConfidentialCase>
+    suspend fun insertCase(c: ConfidentialCase)
+    suspend fun updateCase(c: ConfidentialCase, expectedVersion: Long): ConfidentialCase?
+    suspend fun insertEntry(e: CaseEntry)
+    suspend fun entries(tenantId: UUID, kind: CaseKind, caseId: UUID): List<CaseEntry>
+
+    suspend fun findDisciplinary(tenantId: UUID, id: UUID): DisciplinaryCase?
+    suspend fun disciplinary(tenantId: UUID, employeeId: UUID?, status: DisciplinaryStatus?): List<DisciplinaryCase>
+    suspend fun insertDisciplinary(d: DisciplinaryCase)
+    suspend fun updateDisciplinary(d: DisciplinaryCase, expectedVersion: Long): DisciplinaryCase?
+
+    suspend fun findSurvey(tenantId: UUID, id: UUID): ClimateSurvey?
+    suspend fun surveys(tenantId: UUID, status: SurveyStatus?): List<ClimateSurvey>
+    suspend fun insertSurvey(s: ClimateSurvey)
+    suspend fun updateSurvey(s: ClimateSurvey, expectedVersion: Long): ClimateSurvey?
+    /** Registra la participación (sin vínculo con la respuesta). @return false si ya participó. */
+    suspend fun markParticipation(tenantId: UUID, surveyId: UUID, employeeId: UUID): Boolean
+    suspend fun participated(tenantId: UUID, surveyId: UUID, employeeId: UUID): Boolean
+    suspend fun participationCount(tenantId: UUID, surveyId: UUID): Int
+    suspend fun insertAnswers(a: SurveyAnswerSet)
+    suspend fun answers(tenantId: UUID, surveyId: UUID): List<SurveyAnswerSet>
+
+    suspend fun insertRecognition(r: Recognition)
+    suspend fun recognitions(tenantId: UUID, employeeId: UUID?, publicOnly: Boolean, limit: Int): List<Recognition>
+
+    suspend fun findEvent(tenantId: UUID, id: UUID): InstitutionalEvent?
+    suspend fun events(tenantId: UUID, from: Instant, to: Instant): List<InstitutionalEvent>
+    suspend fun insertEvent(e: InstitutionalEvent)
+    suspend fun updateEvent(e: InstitutionalEvent, expectedVersion: Long): InstitutionalEvent?
+    /** @return false si ya estaba inscrito. */
+    suspend fun register(tenantId: UUID, eventId: UUID, employeeId: UUID, at: Instant): Boolean
+    suspend fun unregister(tenantId: UUID, eventId: UUID, employeeId: UUID): Boolean
+    suspend fun registrations(tenantId: UUID, eventId: UUID): List<UUID>
 }
