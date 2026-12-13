@@ -46,4 +46,14 @@ class ApiErrorTest {
         val c = mockClient { respond("", HttpStatusCode.BadGateway) }
         assertIs<ApiError.Server>(assertIs<ApiResult.Failure>(c.callApi<Pong> { get("x") }).error)
     }
+
+    @Test
+    fun validationIncludesFieldErrors() = runTest {
+        val c = mockClient {
+            respond("""{"status":422,"detail":"solicitud inválida","errors":["buyer.id: no debe estar vacío"]}""", HttpStatusCode.UnprocessableEntity, problem)
+        }
+        val r = c.callApi<Pong> { get("x") }
+        val e = assertIs<ApiError.Validation>(assertIs<ApiResult.Failure>(r).error)
+        assertEquals("solicitud inválida: buyer.id: no debe estar vacío", e.message)
+    }
 }

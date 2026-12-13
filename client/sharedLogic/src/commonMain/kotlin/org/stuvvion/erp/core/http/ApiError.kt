@@ -15,6 +15,8 @@ class Problem(
     val status: Int? = null,
     val detail: String? = null,
     val instance: String? = null,
+    /** Errores de validación por campo (`errors` en el ProblemDetail del backend). */
+    val errors: List<String>? = null,
 )
 
 sealed class ApiError {
@@ -50,7 +52,8 @@ val ApiJson: Json = Json {
 suspend fun HttpResponse.toApiError(): ApiError {
     val problem = runCatching { ApiJson.decodeFromString<Problem>(bodyAsText()) }.getOrNull()
     val code = status.value
-    val msg = problem?.detail ?: problem?.title ?: "HTTP $code"
+    val base = problem?.detail ?: problem?.title ?: "HTTP $code"
+    val msg = problem?.errors?.takeIf { it.isNotEmpty() }?.let { "$base: ${it.joinToString("; ")}" } ?: base
     return when {
         code == 401 -> ApiError.Unauthorized(msg)
         code == 403 -> ApiError.Forbidden(msg)

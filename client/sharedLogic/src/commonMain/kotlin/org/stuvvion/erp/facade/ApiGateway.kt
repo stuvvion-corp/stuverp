@@ -5,6 +5,7 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.TextContent
 import io.ktor.http.isSuccess
@@ -19,10 +20,12 @@ class ApiResponse(val status: Int, val body: String, val errorMessage: String?)
 
 /** Núcleo de la pasarela HTTP autenticada (Bearer + refresh + correlation id). Lo envuelven Web (Promise) e iOS (callback). */
 internal class ApiGatewayCore(private val container: AppContainer) {
-    suspend fun execute(method: String, path: String, body: String?, idempotencyKey: String? = null): ApiResponse = try {
+    /** [accept] sustituye `application/json` (p. ej. `text/html`, `application/xml`, `text/csv` para descargas). */
+    suspend fun execute(method: String, path: String, body: String?, idempotencyKey: String? = null, accept: String? = null): ApiResponse = try {
         val response = container.apiClient.request(path.trimStart('/')) {
             this.method = HttpMethod.parse(method.uppercase())
             if (idempotencyKey != null) header("Idempotency-Key", idempotencyKey)
+            if (accept != null) header(HttpHeaders.Accept, accept)
             if (body != null) setBody(TextContent(body, ContentType.Application.Json))
         }
         if (response.status.isSuccess()) ApiResponse(response.status.value, response.bodyAsText(), null)

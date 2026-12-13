@@ -22,6 +22,10 @@ class WebApiGateway internal constructor(session: SessionFacade) {
     /** Igual que [request] con cabecera `Idempotency-Key` (operaciones que el backend exige idempotentes). */
     fun requestIdempotent(method: String, path: String, body: String?, idempotencyKey: String): Promise<ApiResponse> =
         scope.promise { core.execute(method, path, body, idempotencyKey) }
+
+    /** GET de contenido no JSON (HTML, XML, CSV) con el mismo Bearer; `accept` es el tipo esperado. */
+    fun requestText(path: String, accept: String): Promise<ApiResponse> =
+        scope.promise { core.execute("GET", path, null, accept = accept) }
 }
 
 @JsExport
