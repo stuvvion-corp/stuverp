@@ -875,3 +875,132 @@ CREATE TABLE IF NOT EXISTS hr_job_offers (
     CONSTRAINT ck_hr_offer_status CHECK (status IN ('PENDING_APPROVAL','APPROVED','REJECTED','ACCEPTED','DECLINED','WITHDRAWN'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_offer_open ON hr_job_offers (application_id) WHERE status IN ('PENDING_APPROVAL','APPROVED','ACCEPTED');
+
+-- ---------------- Desempeño (§4.7) ----------------
+CREATE TABLE IF NOT EXISTS hr_review_cycles (
+    id               UUID          PRIMARY KEY,
+    tenant_id        UUID          NOT NULL,
+    name             VARCHAR(150)  NOT NULL,
+    model            VARCHAR(15)   NOT NULL,
+    period_start     DATE          NOT NULL,
+    period_end       DATE          NOT NULL,
+    goal_weight_pct  INTEGER       NOT NULL CHECK (goal_weight_pct BETWEEN 0 AND 100),
+    relation_weights JSONB         NOT NULL,
+    min_group_size   INTEGER       NOT NULL CHECK (min_group_size BETWEEN 1 AND 20),
+    low_below        INTEGER       NOT NULL CHECK (low_below BETWEEN 1 AND 100),
+    high_from        INTEGER       NOT NULL CHECK (high_from BETWEEN 1 AND 100),
+    competencies     JSONB         NOT NULL,
+    status           VARCHAR(10)   NOT NULL,
+    created_by       UUID          NOT NULL,
+    version          BIGINT        NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_cycle_status CHECK (status IN ('DRAFT','OPEN','CLOSED')),
+    CONSTRAINT ck_hr_cycle_dates CHECK (period_end >= period_start),
+    CONSTRAINT ck_hr_cycle_thresholds CHECK (high_from > low_below)
+);
+
+CREATE TABLE IF NOT EXISTS hr_kpis (
+    id              UUID           PRIMARY KEY,
+    tenant_id       UUID           NOT NULL,
+    position_id     UUID           NOT NULL REFERENCES hr_positions(id),
+    code            VARCHAR(30)    NOT NULL,
+    name            VARCHAR(150)   NOT NULL,
+    unit            VARCHAR(30)    NOT NULL,
+    default_target  NUMERIC(14,2),
+    active          BOOLEAN        NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_hr_kpi UNIQUE (tenant_id, position_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS hr_goals (
+    id                UUID           PRIMARY KEY,
+    tenant_id         UUID           NOT NULL,
+    cycle_id          UUID           NOT NULL REFERENCES hr_review_cycles(id),
+    scope             VARCHAR(10)    NOT NULL,
+    employee_id       UUID           REFERENCES employees(id),
+    org_unit_id       UUID           REFERENCES hr_org_units(id),
+    aligned_to_goal_id UUID          REFERENCES hr_goals(id),
+    kpi_id            UUID           REFERENCES hr_kpis(id),
+    title             VARCHAR(200)   NOT NULL,
+    description       TEXT,
+    unit              VARCHAR(30)    NOT NULL,
+    target            NUMERIC(14,2)  NOT NULL CHECK (target > 0),
+    progress          NUMERIC(14,2)  NOT NULL DEFAULT 0 CHECK (progress >= 0),
+    weight            INTEGER        NOT NULL CHECK (weight BETWEEN 0 AND 100),
+    status            VARCHAR(10)    NOT NULL,
+    created_by        UUID           NOT NULL,
+    version           BIGINT         NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_goal_scope CHECK ((scope = 'EMPLOYEE' AND employee_id IS NOT NULL AND org_unit_id IS NULL)
+                                    OR (scope = 'ORG_UNIT' AND org_unit_id IS NOT NULL AND employee_id IS NULL)),
+    CONSTRAINT ck_hr_goal_status CHECK (status IN ('ACTIVE','ACHIEVED','MISSED','CANCELLED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_goals_emp ON hr_goals (tenant_id, cycle_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_performance_reviews (
+    id                UUID           PRIMARY KEY,
+    tenant_id         UUID           NOT NULL,
+    cycle_id          UUID           NOT NULL REFERENCES hr_review_cycles(id),
+    employee_id       UUID           NOT NULL REFERENCES employees(id),
+    status            VARCHAR(15)    NOT NULL,
+    suggested_score   NUMERIC(5,2),
+    final_score       NUMERIC(5,2),
+    potential         INTEGER        CHECK (potential BETWEEN 1 AND 3),
+    calibration_note  TEXT,
+    calibrated_by     UUID,
+    calibrated_at     TIMESTAMPTZ,
+    employee_comment  TEXT,
+    acknowledged_at   TIMESTAMPTZ,
+    version           BIGINT         NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_review_status CHECK (status IN ('OPEN','CALIBRATED','ACKNOWLEDGED')),
+    CONSTRAINT ux_hr_review UNIQUE (tenant_id, cycle_id, employee_id)
+);
+
+CREATE TABLE IF NOT EXISTS hr_review_responses (
+    id            UUID         PRIMARY KEY,
+    tenant_id     UUID         NOT NULL,
+    review_id     UUID         NOT NULL REFERENCES hr_performance_reviews(id),
+    reviewer_id   UUID         NOT NULL REFERENCES employees(id),
+    relation      VARCHAR(12)  NOT NULL,
+    status        VARCHAR(10)  NOT NULL,
+    ratings       JSONB        NOT NULL,
+    comments      TEXT,
+    submitted_at  TIMESTAMPTZ,
+    CONSTRAINT ck_hr_resp_status CHECK (status IN ('PENDING','SUBMITTED')),
+    CONSTRAINT ux_hr_resp UNIQUE (review_id, reviewer_id, relation)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_resp_reviewer ON hr_review_responses (tenant_id, reviewer_id, status);
+
+CREATE TABLE IF NOT EXISTS hr_improvement_plans (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    review_id    UUID          REFERENCES hr_performance_reviews(id),
+    reason       TEXT          NOT NULL,
+    start_date   DATE          NOT NULL,
+    due_date     DATE          NOT NULL,
+    status       VARCHAR(10)   NOT NULL,
+    outcome      TEXT,
+    created_by   UUID          NOT NULL,
+    version      BIGINT        NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_plan_status CHECK (status IN ('ACTIVE','COMPLETED','CANCELLED')),
+    CONSTRAINT ck_hr_plan_dates CHECK (due_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_plans_emp ON hr_improvement_plans (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_improvement_actions (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    plan_id      UUID          NOT NULL REFERENCES hr_improvement_plans(id),
+    description  TEXT          NOT NULL,
+    due_date     DATE          NOT NULL,
+    done_at      TIMESTAMPTZ,
+    done_note    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_hr_plan_actions ON hr_improvement_actions (tenant_id, plan_id);

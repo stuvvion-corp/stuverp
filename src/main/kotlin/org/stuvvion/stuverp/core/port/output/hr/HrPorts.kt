@@ -28,6 +28,7 @@ import org.stuvvion.stuverp.core.model.hr.payroll.*
 import org.stuvvion.stuverp.core.model.hr.offboarding.*
 import org.stuvvion.stuverp.core.model.hr.contract.*
 import org.stuvvion.stuverp.core.model.hr.recruitment.*
+import org.stuvvion.stuverp.core.model.hr.performance.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -346,4 +347,44 @@ interface HrRecruitmentRepositoryPort {
     suspend fun offersByApplication(tenantId: UUID, applicationId: UUID): List<JobOffer>
     suspend fun insertOffer(o: JobOffer)
     suspend fun updateOffer(o: JobOffer, expectedVersion: Long): JobOffer?
+}
+
+interface HrPerformanceRepositoryPort {
+    suspend fun findCycle(tenantId: UUID, id: UUID): ReviewCycle?
+    suspend fun listCycles(tenantId: UUID): List<ReviewCycle>
+    suspend fun insertCycle(c: ReviewCycle)
+    suspend fun updateCycle(c: ReviewCycle, expectedVersion: Long): ReviewCycle?
+
+    suspend fun findKpi(tenantId: UUID, id: UUID): Kpi?
+    suspend fun kpisByPosition(tenantId: UUID, positionId: UUID, includeInactive: Boolean): List<Kpi>
+    suspend fun kpiCodeExists(tenantId: UUID, positionId: UUID, code: String): Boolean
+    suspend fun insertKpi(k: Kpi)
+    suspend fun setKpiActive(tenantId: UUID, id: UUID, active: Boolean)
+
+    suspend fun findGoal(tenantId: UUID, id: UUID): Goal?
+    suspend fun goalsByEmployee(tenantId: UUID, cycleId: UUID, employeeId: UUID): List<Goal>
+    suspend fun goalsByUnit(tenantId: UUID, cycleId: UUID, orgUnitId: UUID): List<Goal>
+    suspend fun insertGoal(g: Goal)
+    suspend fun updateGoal(g: Goal, expectedVersion: Long): Goal?
+
+    suspend fun findReview(tenantId: UUID, id: UUID): PerformanceReview?
+    suspend fun findReview(tenantId: UUID, cycleId: UUID, employeeId: UUID): PerformanceReview?
+    suspend fun reviewsByCycle(tenantId: UUID, cycleId: UUID): List<PerformanceReview>
+    suspend fun reviewsByEmployee(tenantId: UUID, employeeId: UUID): List<PerformanceReview>
+    suspend fun insertReview(r: PerformanceReview)
+    suspend fun updateReview(r: PerformanceReview, expectedVersion: Long): PerformanceReview?
+
+    suspend fun findResponse(tenantId: UUID, id: UUID): ReviewResponse?
+    suspend fun responsesByReview(tenantId: UUID, reviewId: UUID): List<ReviewResponse>
+    suspend fun pendingByReviewer(tenantId: UUID, reviewerId: UUID): List<ReviewResponse>
+    suspend fun insertResponse(r: ReviewResponse)
+    suspend fun updateResponse(r: ReviewResponse)
+
+    suspend fun findPlan(tenantId: UUID, id: UUID): ImprovementPlan?
+    suspend fun plansByEmployee(tenantId: UUID, employeeId: UUID): List<ImprovementPlan>
+    suspend fun insertPlan(p: ImprovementPlan)
+    suspend fun updatePlan(p: ImprovementPlan, expectedVersion: Long): ImprovementPlan?
+    suspend fun actions(tenantId: UUID, planId: UUID): List<ImprovementAction>
+    suspend fun insertAction(a: ImprovementAction)
+    suspend fun updateAction(a: ImprovementAction)
 }

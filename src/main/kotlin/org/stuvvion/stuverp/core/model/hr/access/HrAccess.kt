@@ -23,6 +23,8 @@ enum class HrPermission {
     CONTRACT_READ, CONTRACT_WRITE,
     /** Reclutamiento (ATS): consultar; gestionar vacantes, candidatos, pipeline, evaluaciones y ofertas; aprobar solicitudes y ofertas. */
     RECRUITMENT_READ, RECRUITMENT_WRITE, RECRUITMENT_APPROVE,
+    /** Desempeño: ciclos, metas, evaluaciones de terceros, calibración, planes de mejora y matriz de talento. */
+    PERFORMANCE_READ, PERFORMANCE_WRITE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -42,6 +44,7 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.OFFBOARDING_READ, HrPermission.OFFBOARDING_WRITE,
             HrPermission.CONTRACT_READ, HrPermission.CONTRACT_WRITE,
             HrPermission.RECRUITMENT_READ, HrPermission.RECRUITMENT_WRITE,
+            HrPermission.PERFORMANCE_READ, HrPermission.PERFORMANCE_WRITE,
         )
     ),
     HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ)),
