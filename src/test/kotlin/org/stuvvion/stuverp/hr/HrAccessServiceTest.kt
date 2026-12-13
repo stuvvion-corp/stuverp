@@ -36,7 +36,7 @@ class HrAccessServiceTest {
         access.grant(user, HrRole.HR_ANALYST)
         assertThrows<HrConflictException> { access.grant(user, HrRole.HR_ANALYST) }
         principal.principal = AuthenticatedPrincipal(user, tenant, "MEMBER")
-        assertEquals(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ), access.currentActor().permissions)
+        assertEquals(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ, HrPermission.DEVELOPMENT_READ), access.currentActor().permissions)
         assertThrows<HrForbiddenException> { access.grant(UUID.randomUUID(), HrRole.HR_ADMIN) }
         principal.principal = AuthenticatedPrincipal(owner, tenant, "OWNER")
         access.revoke(user, HrRole.HR_ANALYST)

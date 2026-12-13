@@ -1004,3 +1004,144 @@ CREATE TABLE IF NOT EXISTS hr_improvement_actions (
     done_note    TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hr_plan_actions ON hr_improvement_actions (tenant_id, plan_id);
+
+-- =====================================================================
+-- Incremento 13: capacitación, carrera, sucesión y brechas (§4.7)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_position_requirements (
+    tenant_id      UUID          NOT NULL,
+    position_id    UUID          NOT NULL REFERENCES hr_positions(id),
+    competency     VARCHAR(120)  NOT NULL,
+    required_level SMALLINT      NOT NULL CHECK (required_level BETWEEN 1 AND 5),
+    critical       BOOLEAN       NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (tenant_id, position_id, competency)
+);
+
+CREATE TABLE IF NOT EXISTS hr_training_courses (
+    id                     UUID          PRIMARY KEY,
+    tenant_id              UUID          NOT NULL,
+    code                   VARCHAR(30)   NOT NULL,
+    name                   VARCHAR(150)  NOT NULL,
+    description            TEXT,
+    provider               VARCHAR(150),
+    modality               VARCHAR(10)   NOT NULL,
+    hours                  NUMERIC(7,2)  NOT NULL CHECK (hours > 0),
+    competencies           JSONB         NOT NULL,
+    certification_issuer   VARCHAR(150),
+    certification_validity_months INTEGER,
+    active                 BOOLEAN       NOT NULL DEFAULT TRUE,
+    version                BIGINT        NOT NULL DEFAULT 0,
+    created_at             TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at             TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_course_modality CHECK (modality IN ('IN_PERSON','VIRTUAL','BLENDED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_course_code ON hr_training_courses (tenant_id, code);
+
+CREATE TABLE IF NOT EXISTS hr_training_sessions (
+    id                   UUID          PRIMARY KEY,
+    tenant_id            UUID          NOT NULL,
+    course_id            UUID          NOT NULL REFERENCES hr_training_courses(id),
+    start_date           DATE          NOT NULL,
+    end_date             DATE          NOT NULL,
+    capacity             INTEGER       NOT NULL CHECK (capacity BETWEEN 1 AND 1000),
+    location             VARCHAR(200),
+    instructor           VARCHAR(150),
+    cost_per_participant NUMERIC(12,2),
+    min_attendance_pct   INTEGER       NOT NULL CHECK (min_attendance_pct BETWEEN 0 AND 100),
+    passing_score        NUMERIC(5,2),
+    status               VARCHAR(10)   NOT NULL,
+    created_by           UUID          NOT NULL,
+    version              BIGINT        NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_session_status CHECK (status IN ('PLANNED','COMPLETED','CANCELLED')),
+    CONSTRAINT ck_hr_session_dates CHECK (end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_sessions_course ON hr_training_sessions (tenant_id, course_id);
+
+CREATE TABLE IF NOT EXISTS hr_training_enrollments (
+    id               UUID          PRIMARY KEY,
+    tenant_id        UUID          NOT NULL,
+    session_id       UUID          NOT NULL REFERENCES hr_training_sessions(id),
+    employee_id      UUID          NOT NULL REFERENCES employees(id),
+    status           VARCHAR(10)   NOT NULL,
+    reason           TEXT,
+    requested_by     UUID          NOT NULL,
+    decided_by       UUID,
+    decision_comment TEXT,
+    attendance_pct   INTEGER       CHECK (attendance_pct BETWEEN 0 AND 100),
+    score            NUMERIC(5,2),
+    certification_id UUID,
+    version          BIGINT        NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_enrollment_status CHECK (status IN ('REQUESTED','ENROLLED','REJECTED','WITHDRAWN','PASSED','FAILED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_enroll_session ON hr_training_enrollments (tenant_id, session_id);
+CREATE INDEX IF NOT EXISTS ix_hr_enroll_employee ON hr_training_enrollments (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_career_paths (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    name        VARCHAR(150)  NOT NULL,
+    description TEXT,
+    steps       JSONB         NOT NULL,
+    active      BOOLEAN       NOT NULL DEFAULT TRUE,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_paths_tenant ON hr_career_paths (tenant_id);
+
+CREATE TABLE IF NOT EXISTS hr_career_plans (
+    id                 UUID          PRIMARY KEY,
+    tenant_id          UUID          NOT NULL,
+    employee_id        UUID          NOT NULL REFERENCES employees(id),
+    path_id            UUID          NOT NULL REFERENCES hr_career_paths(id),
+    target_position_id UUID          NOT NULL REFERENCES hr_positions(id),
+    mentor_id          UUID          REFERENCES employees(id),
+    target_date        DATE          NOT NULL,
+    notes              TEXT,
+    status             VARCHAR(10)   NOT NULL,
+    outcome            TEXT,
+    created_by         UUID          NOT NULL,
+    version            BIGINT        NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_career_plan_status CHECK (status IN ('ACTIVE','ACHIEVED','CANCELLED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_career_plans_emp ON hr_career_plans (tenant_id, employee_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_career_plan_active ON hr_career_plans (tenant_id, employee_id) WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS hr_succession_plans (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    position_id  UUID          NOT NULL REFERENCES hr_positions(id),
+    criticality  VARCHAR(10)   NOT NULL,
+    vacancy_risk VARCHAR(10)   NOT NULL,
+    notes        TEXT,
+    status       VARCHAR(10)   NOT NULL,
+    created_by   UUID          NOT NULL,
+    version      BIGINT        NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_succession_status CHECK (status IN ('ACTIVE','CLOSED')),
+    CONSTRAINT ck_hr_succession_levels CHECK (criticality IN ('LOW','MEDIUM','HIGH') AND vacancy_risk IN ('LOW','MEDIUM','HIGH'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_succession_active ON hr_succession_plans (tenant_id, position_id) WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS hr_succession_candidates (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    plan_id       UUID          NOT NULL REFERENCES hr_succession_plans(id),
+    employee_id   UUID          NOT NULL REFERENCES employees(id),
+    readiness     VARCHAR(20)   NOT NULL,
+    justification TEXT          NOT NULL,
+    nominated_by  UUID          NOT NULL,
+    active        BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_successor_readiness CHECK (readiness IN ('READY_NOW','READY_1_2_YEARS','READY_3_PLUS_YEARS'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_successors_plan ON hr_succession_candidates (tenant_id, plan_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_successor_active ON hr_succession_candidates (tenant_id, plan_id, employee_id) WHERE active;

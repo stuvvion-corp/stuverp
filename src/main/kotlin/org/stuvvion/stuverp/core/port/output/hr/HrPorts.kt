@@ -29,6 +29,7 @@ import org.stuvvion.stuverp.core.model.hr.offboarding.*
 import org.stuvvion.stuverp.core.model.hr.contract.*
 import org.stuvvion.stuverp.core.model.hr.recruitment.*
 import org.stuvvion.stuverp.core.model.hr.performance.*
+import org.stuvvion.stuverp.core.model.hr.development.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -387,4 +388,48 @@ interface HrPerformanceRepositoryPort {
     suspend fun actions(tenantId: UUID, planId: UUID): List<ImprovementAction>
     suspend fun insertAction(a: ImprovementAction)
     suspend fun updateAction(a: ImprovementAction)
+}
+
+interface HrDevelopmentRepositoryPort {
+    suspend fun requirements(tenantId: UUID, positionId: UUID): List<PositionRequirement>
+    suspend fun replaceRequirements(tenantId: UUID, positionId: UUID, requirements: List<PositionRequirement>)
+
+    suspend fun findCourse(tenantId: UUID, id: UUID): TrainingCourse?
+    suspend fun listCourses(tenantId: UUID, includeInactive: Boolean): List<TrainingCourse>
+    suspend fun courseCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertCourse(c: TrainingCourse)
+    suspend fun updateCourse(c: TrainingCourse, expectedVersion: Long): TrainingCourse?
+
+    suspend fun findSession(tenantId: UUID, id: UUID): TrainingSession?
+    suspend fun sessions(tenantId: UUID, courseId: UUID?, status: SessionStatus?): List<TrainingSession>
+    suspend fun insertSession(s: TrainingSession)
+    suspend fun updateSession(s: TrainingSession, expectedVersion: Long): TrainingSession?
+
+    suspend fun findEnrollment(tenantId: UUID, id: UUID): TrainingEnrollment?
+    suspend fun enrollmentsBySession(tenantId: UUID, sessionId: UUID): List<TrainingEnrollment>
+    suspend fun enrollmentsByEmployee(tenantId: UUID, employeeId: UUID): List<TrainingEnrollment>
+    suspend fun pendingEnrollments(tenantId: UUID): List<TrainingEnrollment>
+    suspend fun insertEnrollment(e: TrainingEnrollment)
+    suspend fun updateEnrollment(e: TrainingEnrollment, expectedVersion: Long): TrainingEnrollment?
+    /** Horas aprobadas por colaborador en sesiones que terminan en el rango. */
+    suspend fun trainingHours(tenantId: UUID, from: LocalDate, to: LocalDate): Map<UUID, BigDecimal>
+
+    suspend fun findPath(tenantId: UUID, id: UUID): CareerPath?
+    suspend fun listPaths(tenantId: UUID, includeInactive: Boolean): List<CareerPath>
+    suspend fun insertPath(p: CareerPath)
+    suspend fun updatePath(p: CareerPath, expectedVersion: Long): CareerPath?
+
+    suspend fun findCareerPlan(tenantId: UUID, id: UUID): CareerPlan?
+    suspend fun careerPlansByEmployee(tenantId: UUID, employeeId: UUID): List<CareerPlan>
+    suspend fun insertCareerPlan(p: CareerPlan)
+    suspend fun updateCareerPlan(p: CareerPlan, expectedVersion: Long): CareerPlan?
+
+    suspend fun findSuccession(tenantId: UUID, id: UUID): SuccessionPlan?
+    suspend fun listSuccession(tenantId: UUID, status: SuccessionStatus?): List<SuccessionPlan>
+    suspend fun activeSuccessionFor(tenantId: UUID, positionId: UUID): SuccessionPlan?
+    suspend fun insertSuccession(p: SuccessionPlan)
+    suspend fun updateSuccession(p: SuccessionPlan, expectedVersion: Long): SuccessionPlan?
+    suspend fun candidates(tenantId: UUID, planId: UUID): List<SuccessionCandidate>
+    suspend fun insertCandidate(c: SuccessionCandidate)
+    suspend fun updateCandidate(c: SuccessionCandidate)
 }

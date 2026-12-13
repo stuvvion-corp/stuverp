@@ -25,6 +25,10 @@ enum class HrPermission {
     RECRUITMENT_READ, RECRUITMENT_WRITE, RECRUITMENT_APPROVE,
     /** Desempeño: ciclos, metas, evaluaciones de terceros, calibración, planes de mejora y matriz de talento. */
     PERFORMANCE_READ, PERFORMANCE_WRITE,
+    /** Desarrollo: catálogo y convocatorias de capacitación, requisitos por cargo, brechas, rutas y planes de carrera. */
+    DEVELOPMENT_READ, DEVELOPMENT_WRITE,
+    /** Planes de sucesión (confidencial). */
+    SUCCESSION_MANAGE,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -45,9 +49,10 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.CONTRACT_READ, HrPermission.CONTRACT_WRITE,
             HrPermission.RECRUITMENT_READ, HrPermission.RECRUITMENT_WRITE,
             HrPermission.PERFORMANCE_READ, HrPermission.PERFORMANCE_WRITE,
+            HrPermission.DEVELOPMENT_READ, HrPermission.DEVELOPMENT_WRITE, HrPermission.SUCCESSION_MANAGE,
         )
     ),
-    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ)),
+    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ, HrPermission.DEVELOPMENT_READ)),
     HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),
 }
 

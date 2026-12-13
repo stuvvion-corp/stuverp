@@ -650,4 +650,58 @@ class HrPersistenceIntegrationTest {
         assertNull(perf.findReview(UUID.randomUUID(), review.id))
         assertTrue(perf.goalsByEmployee(UUID.randomUUID(), cycle.id, ana.id).isEmpty())
     }
+
+    @Test
+    fun `desarrollo en PostgreSQL - requisitos, capacitacion, brechas, carrera y sucesion`() = runTest {
+        val tenant = UUID.randomUUID()
+        val orgSvc = services(tenant)
+        val c = orgSvc.createUnit(company("DVL"))
+        val dev = orgSvc.createPosition(PositionCommand(c.id, "DEV", "Desarrollador", null, null, null, null, 5, null, null))
+        val lead = orgSvc.createPosition(PositionCommand(c.id, "LEAD", "Líder", null, null, null, null, 1, null, null))
+        val acc = HrAccessService(FakePrincipal(AuthenticatedPrincipal(UUID.randomUUID(), tenant, "OWNER")), grants, audit, uow)
+        val fileAdapter = R2dbcEmployeeFileAdapter(db)
+        val empSvc = EmployeeFileService(acc, fileAdapter, repo, R2dbcHrEmployeeLookupAdapter(db), audit, uow)
+        val boss = empSvc.hire(HireCommand(personal("1710034065"), LocalDate.of(2024, 1, 5), lead.id, null, BigDecimal("2000"), null))
+        val ana = empSvc.hire(HireCommand(personal("0912345675"), LocalDate.of(2024, 1, 5), dev.id, boss.id, BigDecimal("1000"), null))
+        val devRepo = R2dbcHrDevelopmentAdapter(db)
+        val profileAdapter = R2dbcEmployeeProfileAdapter(db)
+        val svc = org.stuvvion.stuverp.core.service.hr.development.DevelopmentService(acc, fileAdapter, repo, profileAdapter, devRepo, audit, uow)
+        val succ = org.stuvvion.stuverp.core.service.hr.development.SuccessionService(acc, fileAdapter, repo, devRepo, R2dbcHrPerformanceAdapter(db), svc, audit, uow)
+        svc.setRequirements(lead.id, listOf(org.stuvvion.stuverp.core.model.hr.development.PositionRequirement("Kotlin", 4, true)))
+        svc.setRequirements(lead.id, listOf(org.stuvvion.stuverp.core.model.hr.development.PositionRequirement("Kotlin", 4, true),
+            org.stuvvion.stuverp.core.model.hr.development.PositionRequirement("SQL", 2, false)))
+        assertEquals(2, devRepo.requirements(tenant, lead.id).size)
+        val course = svc.createCourse(org.stuvvion.stuverp.core.service.hr.development.CourseCommand("KT", "Kotlin", null, null,
+            org.stuvvion.stuverp.core.model.hr.development.TrainingModality.BLENDED, BigDecimal("12.50"), mapOf("Kotlin" to 4), "Academia", 12))
+        assertEquals(mapOf("Kotlin" to 4), devRepo.findCourse(tenant, course.id)!!.competencies)
+        assertEquals(1, svc.updateCourse(course.id, 0, org.stuvvion.stuverp.core.service.hr.development.CourseCommand("KT", "Kotlin II", null, null,
+            org.stuvvion.stuverp.core.model.hr.development.TrainingModality.BLENDED, BigDecimal("12.50"), mapOf("Kotlin" to 4), "Academia", 12), true).version)
+        val today = LocalDate.now()
+        val s = svc.scheduleSession(org.stuvvion.stuverp.core.service.hr.development.SessionCommand(course.id, today, today, 3, null, null, null, 80, null))
+        val e = svc.enroll(s.id, ana.id, null)
+        val passed = svc.recordResult(e.id, 0, 100, null)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.development.EnrollmentStatus.PASSED, devRepo.findEnrollment(tenant, e.id)!!.status)
+        assertEquals(passed.certificationId, profileAdapter.certifications(tenant, ana.id).single().id)
+        assertEquals(CompetencySource.TRAINING, profileAdapter.competencies(tenant, ana.id).single().source)
+        assertEquals(BigDecimal("12.50"), svc.trainingHours(today.year).single().hours)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.development.SessionStatus.COMPLETED, svc.completeSession(s.id, 0).status)
+        assertEquals(1, svc.history(ana.id).size)
+        val gap = svc.gapReport(ana.id, lead.id)
+        assertEquals(BigDecimal("50.00"), gap.analysis.coveragePct)
+        val path = svc.createPath(org.stuvvion.stuverp.core.service.hr.development.CareerPathCommand("Ing", null,
+            listOf(org.stuvvion.stuverp.core.model.hr.development.CareerStep(dev.id, 0), org.stuvvion.stuverp.core.model.hr.development.CareerStep(lead.id, 24))))
+        assertEquals(24, devRepo.findPath(tenant, path.id)!!.steps.last().minMonthsInPrevious)
+        val plan = svc.createCareerPlan(org.stuvvion.stuverp.core.service.hr.development.CareerPlanCommand(ana.id, path.id, lead.id, boss.id, today.plusYears(2), null))
+        assertEquals(1, svc.closeCareerPlan(plan.id, 0, org.stuvvion.stuverp.core.model.hr.development.CareerPlanStatus.ACHIEVED, "Promovida").version)
+        val sp = succ.create(org.stuvvion.stuverp.core.service.hr.development.SuccessionPlanCommand(lead.id,
+            org.stuvvion.stuverp.core.model.hr.development.Level3.HIGH, org.stuvvion.stuverp.core.model.hr.development.Level3.LOW, null))
+        succ.nominate(sp.id, ana.id, org.stuvvion.stuverp.core.model.hr.development.Readiness.READY_1_2_YEARS, "Potencial")
+        succ.nominate(sp.id, ana.id, org.stuvvion.stuverp.core.model.hr.development.Readiness.READY_NOW, "Listo")
+        val d = succ.detail(sp.id)
+        assertEquals(listOf(boss.id), d.incumbents)
+        assertEquals(org.stuvvion.stuverp.core.model.hr.development.Readiness.READY_NOW, d.candidates.single().candidate.readiness)
+        assertTrue(succ.benchStrength().single().coveredByReadyNow)
+        assertNull(devRepo.findCourse(UUID.randomUUID(), course.id))
+        assertTrue(devRepo.enrollmentsByEmployee(UUID.randomUUID(), ana.id).isEmpty())
+    }
 }
