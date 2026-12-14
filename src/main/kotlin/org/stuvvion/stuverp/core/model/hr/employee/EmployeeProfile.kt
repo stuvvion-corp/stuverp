@@ -90,7 +90,7 @@ data class BankAccountView(
 enum class CompetencyCategory { TECHNICAL, BEHAVIORAL, LEADERSHIP, LANGUAGE, OTHER }
 
 /** Origen de la valoración: autoevaluación, RR. HH., evaluación de desempeño (sección 4.7) o certificación. */
-enum class CompetencySource { SELF, HR, EVALUATION, CERTIFICATION }
+enum class CompetencySource { SELF, HR, EVALUATION, CERTIFICATION, TRAINING }
 
 /** Valoración de una competencia (nivel 1–5). Se conserva el histórico: una nueva valoración no borra las anteriores. */
 data class Competency(

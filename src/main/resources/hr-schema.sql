@@ -1004,3 +1004,461 @@ CREATE TABLE IF NOT EXISTS hr_improvement_actions (
     done_note    TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_hr_plan_actions ON hr_improvement_actions (tenant_id, plan_id);
+
+-- =====================================================================
+-- Incremento 13: capacitación, carrera, sucesión y brechas (§4.7)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_position_requirements (
+    tenant_id      UUID          NOT NULL,
+    position_id    UUID          NOT NULL REFERENCES hr_positions(id),
+    competency     VARCHAR(120)  NOT NULL,
+    required_level SMALLINT      NOT NULL CHECK (required_level BETWEEN 1 AND 5),
+    critical       BOOLEAN       NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (tenant_id, position_id, competency)
+);
+
+CREATE TABLE IF NOT EXISTS hr_training_courses (
+    id                     UUID          PRIMARY KEY,
+    tenant_id              UUID          NOT NULL,
+    code                   VARCHAR(30)   NOT NULL,
+    name                   VARCHAR(150)  NOT NULL,
+    description            TEXT,
+    provider               VARCHAR(150),
+    modality               VARCHAR(10)   NOT NULL,
+    hours                  NUMERIC(7,2)  NOT NULL CHECK (hours > 0),
+    competencies           JSONB         NOT NULL,
+    certification_issuer   VARCHAR(150),
+    certification_validity_months INTEGER,
+    active                 BOOLEAN       NOT NULL DEFAULT TRUE,
+    version                BIGINT        NOT NULL DEFAULT 0,
+    created_at             TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at             TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_course_modality CHECK (modality IN ('IN_PERSON','VIRTUAL','BLENDED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_course_code ON hr_training_courses (tenant_id, code);
+
+CREATE TABLE IF NOT EXISTS hr_training_sessions (
+    id                   UUID          PRIMARY KEY,
+    tenant_id            UUID          NOT NULL,
+    course_id            UUID          NOT NULL REFERENCES hr_training_courses(id),
+    start_date           DATE          NOT NULL,
+    end_date             DATE          NOT NULL,
+    capacity             INTEGER       NOT NULL CHECK (capacity BETWEEN 1 AND 1000),
+    location             VARCHAR(200),
+    instructor           VARCHAR(150),
+    cost_per_participant NUMERIC(12,2),
+    min_attendance_pct   INTEGER       NOT NULL CHECK (min_attendance_pct BETWEEN 0 AND 100),
+    passing_score        NUMERIC(5,2),
+    status               VARCHAR(10)   NOT NULL,
+    created_by           UUID          NOT NULL,
+    version              BIGINT        NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_session_status CHECK (status IN ('PLANNED','COMPLETED','CANCELLED')),
+    CONSTRAINT ck_hr_session_dates CHECK (end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_sessions_course ON hr_training_sessions (tenant_id, course_id);
+
+CREATE TABLE IF NOT EXISTS hr_training_enrollments (
+    id               UUID          PRIMARY KEY,
+    tenant_id        UUID          NOT NULL,
+    session_id       UUID          NOT NULL REFERENCES hr_training_sessions(id),
+    employee_id      UUID          NOT NULL REFERENCES employees(id),
+    status           VARCHAR(10)   NOT NULL,
+    reason           TEXT,
+    requested_by     UUID          NOT NULL,
+    decided_by       UUID,
+    decision_comment TEXT,
+    attendance_pct   INTEGER       CHECK (attendance_pct BETWEEN 0 AND 100),
+    score            NUMERIC(5,2),
+    certification_id UUID,
+    version          BIGINT        NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_enrollment_status CHECK (status IN ('REQUESTED','ENROLLED','REJECTED','WITHDRAWN','PASSED','FAILED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_enroll_session ON hr_training_enrollments (tenant_id, session_id);
+CREATE INDEX IF NOT EXISTS ix_hr_enroll_employee ON hr_training_enrollments (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_career_paths (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    name        VARCHAR(150)  NOT NULL,
+    description TEXT,
+    steps       JSONB         NOT NULL,
+    active      BOOLEAN       NOT NULL DEFAULT TRUE,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_paths_tenant ON hr_career_paths (tenant_id);
+
+CREATE TABLE IF NOT EXISTS hr_career_plans (
+    id                 UUID          PRIMARY KEY,
+    tenant_id          UUID          NOT NULL,
+    employee_id        UUID          NOT NULL REFERENCES employees(id),
+    path_id            UUID          NOT NULL REFERENCES hr_career_paths(id),
+    target_position_id UUID          NOT NULL REFERENCES hr_positions(id),
+    mentor_id          UUID          REFERENCES employees(id),
+    target_date        DATE          NOT NULL,
+    notes              TEXT,
+    status             VARCHAR(10)   NOT NULL,
+    outcome            TEXT,
+    created_by         UUID          NOT NULL,
+    version            BIGINT        NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_career_plan_status CHECK (status IN ('ACTIVE','ACHIEVED','CANCELLED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_career_plans_emp ON hr_career_plans (tenant_id, employee_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_career_plan_active ON hr_career_plans (tenant_id, employee_id) WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS hr_succession_plans (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    position_id  UUID          NOT NULL REFERENCES hr_positions(id),
+    criticality  VARCHAR(10)   NOT NULL,
+    vacancy_risk VARCHAR(10)   NOT NULL,
+    notes        TEXT,
+    status       VARCHAR(10)   NOT NULL,
+    created_by   UUID          NOT NULL,
+    version      BIGINT        NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_succession_status CHECK (status IN ('ACTIVE','CLOSED')),
+    CONSTRAINT ck_hr_succession_levels CHECK (criticality IN ('LOW','MEDIUM','HIGH') AND vacancy_risk IN ('LOW','MEDIUM','HIGH'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_succession_active ON hr_succession_plans (tenant_id, position_id) WHERE status = 'ACTIVE';
+
+CREATE TABLE IF NOT EXISTS hr_succession_candidates (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    plan_id       UUID          NOT NULL REFERENCES hr_succession_plans(id),
+    employee_id   UUID          NOT NULL REFERENCES employees(id),
+    readiness     VARCHAR(20)   NOT NULL,
+    justification TEXT          NOT NULL,
+    nominated_by  UUID          NOT NULL,
+    active        BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_successor_readiness CHECK (readiness IN ('READY_NOW','READY_1_2_YEARS','READY_3_PLUS_YEARS'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_successors_plan ON hr_succession_candidates (tenant_id, plan_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_successor_active ON hr_succession_candidates (tenant_id, plan_id, employee_id) WHERE active;
+
+-- =====================================================================
+-- Incremento 14: gestión institucional y relaciones laborales (§4.8)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hr_publications (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    type           VARCHAR(15)   NOT NULL,
+    code           VARCHAR(30)   NOT NULL,
+    version_no     INTEGER       NOT NULL,
+    title          VARCHAR(150)  NOT NULL,
+    body           TEXT          NOT NULL,
+    audience_kind  VARCHAR(10)   NOT NULL,
+    audience_ids   JSONB         NOT NULL,
+    requires_ack   BOOLEAN       NOT NULL,
+    effective_date DATE          NOT NULL,
+    status         VARCHAR(10)   NOT NULL,
+    created_by     UUID          NOT NULL,
+    published_by   UUID,
+    published_at   TIMESTAMPTZ,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_pub_type CHECK (type IN ('CIRCULAR','MEMO','ANNOUNCEMENT','POLICY','REGULATION','MANUAL','PROCEDURE')),
+    CONSTRAINT ck_hr_pub_status CHECK (status IN ('DRAFT','PUBLISHED','ARCHIVED')),
+    CONSTRAINT ck_hr_pub_audience CHECK (audience_kind IN ('ALL','ORG_UNITS','EMPLOYEES'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_pub_code_version ON hr_publications (tenant_id, code, version_no);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_pub_one_published ON hr_publications (tenant_id, code) WHERE status = 'PUBLISHED';
+CREATE INDEX IF NOT EXISTS ix_hr_pub_status ON hr_publications (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS hr_publication_acks (
+    tenant_id       UUID         NOT NULL,
+    publication_id  UUID         NOT NULL REFERENCES hr_publications(id),
+    employee_id     UUID         NOT NULL REFERENCES employees(id),
+    acknowledged_at TIMESTAMPTZ  NOT NULL,
+    PRIMARY KEY (tenant_id, publication_id, employee_id)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_pub_acks_emp ON hr_publication_acks (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_committees (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    name       VARCHAR(150)  NOT NULL,
+    purpose    TEXT,
+    members    JSONB         NOT NULL,
+    active     BOOLEAN       NOT NULL DEFAULT TRUE,
+    version    BIGINT        NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_hr_committees_tenant ON hr_committees (tenant_id);
+
+CREATE TABLE IF NOT EXISTS hr_meeting_minutes (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    committee_id UUID          REFERENCES hr_committees(id),
+    title        VARCHAR(150)  NOT NULL,
+    meeting_date DATE          NOT NULL,
+    attendees    JSONB         NOT NULL,
+    agenda       TEXT          NOT NULL,
+    discussion   TEXT,
+    agreements   JSONB         NOT NULL,
+    status       VARCHAR(10)   NOT NULL,
+    created_by   UUID          NOT NULL,
+    approved_by  UUID,
+    approved_at  TIMESTAMPTZ,
+    version      BIGINT        NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_minutes_status CHECK (status IN ('DRAFT','APPROVED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_minutes_committee ON hr_meeting_minutes (tenant_id, committee_id);
+
+CREATE TABLE IF NOT EXISTS hr_request_types (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    code        VARCHAR(30)   NOT NULL,
+    name        VARCHAR(150)  NOT NULL,
+    description TEXT,
+    steps       JSONB         NOT NULL,
+    active      BOOLEAN       NOT NULL DEFAULT TRUE,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_request_type_code ON hr_request_types (tenant_id, code);
+
+CREATE TABLE IF NOT EXISTS hr_institutional_requests (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    type_id      UUID          NOT NULL REFERENCES hr_request_types(id),
+    employee_id  UUID          NOT NULL REFERENCES employees(id),
+    subject      VARCHAR(150)  NOT NULL,
+    detail       TEXT          NOT NULL,
+    steps        JSONB         NOT NULL,
+    current_step INTEGER       NOT NULL,
+    decisions    JSONB         NOT NULL,
+    status       VARCHAR(10)   NOT NULL,
+    created_by   UUID          NOT NULL,
+    version      BIGINT        NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_inst_req_status CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_inst_req_emp ON hr_institutional_requests (tenant_id, employee_id);
+CREATE INDEX IF NOT EXISTS ix_hr_inst_req_pending ON hr_institutional_requests (tenant_id) WHERE status = 'PENDING';
+
+-- Denuncias: si son anónimas, reporter_employee_id es NULL y la clave de seguimiento solo se guarda como SHA-256.
+CREATE TABLE IF NOT EXISTS hr_confidential_cases (
+    id                   UUID          PRIMARY KEY,
+    tenant_id            UUID          NOT NULL,
+    tracking_code        VARCHAR(20)   NOT NULL,
+    access_key_hash      CHAR(64)      NOT NULL,
+    category             VARCHAR(30)   NOT NULL,
+    description          TEXT          NOT NULL,
+    anonymous            BOOLEAN       NOT NULL,
+    reporter_employee_id UUID          REFERENCES employees(id),
+    involved_employee_ids JSONB        NOT NULL,
+    investigator_user_ids JSONB        NOT NULL,
+    status               VARCHAR(15)   NOT NULL,
+    resolution           TEXT,
+    resolved_by          UUID,
+    resolved_at          TIMESTAMPTZ,
+    version              BIGINT        NOT NULL DEFAULT 0,
+    created_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_case_status CHECK (status IN ('RECEIVED','INVESTIGATING','RESOLVED','DISMISSED')),
+    CONSTRAINT ck_hr_case_anonymous CHECK (NOT anonymous OR reporter_employee_id IS NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_hr_case_tracking ON hr_confidential_cases (tenant_id, tracking_code);
+
+-- Registro de actuaciones (append-only) de denuncias y procesos disciplinarios.
+CREATE TABLE IF NOT EXISTS hr_case_entries (
+    id                  UUID          PRIMARY KEY,
+    tenant_id           UUID          NOT NULL,
+    case_kind           VARCHAR(15)   NOT NULL,
+    case_id             UUID          NOT NULL,
+    kind                VARCHAR(25)   NOT NULL,
+    text                TEXT          NOT NULL,
+    author_id           UUID,
+    visible_to_employee BOOLEAN       NOT NULL,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_case_entry_kind CHECK (case_kind IN ('CONFIDENTIAL','DISCIPLINARY'))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_case_entries ON hr_case_entries (tenant_id, case_kind, case_id, created_at);
+
+CREATE TABLE IF NOT EXISTS hr_disciplinary_cases (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    employee_id       UUID          NOT NULL REFERENCES employees(id),
+    facts             TEXT          NOT NULL,
+    severity          VARCHAR(15)   NOT NULL,
+    regulation_id     UUID          REFERENCES hr_publications(id),
+    source_case_id    UUID          REFERENCES hr_confidential_cases(id),
+    status            VARCHAR(20)   NOT NULL,
+    opened_by         UUID          NOT NULL,
+    notified_at       TIMESTAMPTZ,
+    defense_deadline  DATE,
+    defense           TEXT,
+    defense_at        TIMESTAMPTZ,
+    sanction          VARCHAR(25),
+    resolution_reason TEXT,
+    resolved_by       UUID,
+    resolved_at       TIMESTAMPTZ,
+    appeal_deadline   DATE,
+    appeal            TEXT,
+    appeal_decision   TEXT,
+    appeal_upheld     BOOLEAN,
+    appeal_decided_by UUID,
+    version           BIGINT        NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_disc_status CHECK (status IN ('OPENED','NOTIFIED','DEFENSE_SUBMITTED','RESOLVED','APPEALED','CLOSED','CANCELLED')),
+    CONSTRAINT ck_hr_disc_severity CHECK (severity IN ('MINOR','SERIOUS','VERY_SERIOUS')),
+    CONSTRAINT ck_hr_disc_segregation CHECK (resolved_by IS NULL OR resolved_by <> opened_by)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_disc_employee ON hr_disciplinary_cases (tenant_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS hr_climate_surveys (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    title          VARCHAR(150)  NOT NULL,
+    description    TEXT,
+    questions      JSONB         NOT NULL,
+    org_unit_ids   JSONB         NOT NULL,
+    min_group_size INTEGER       NOT NULL CHECK (min_group_size BETWEEN 3 AND 50),
+    status         VARCHAR(10)   NOT NULL,
+    created_by     UUID          NOT NULL,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_survey_status CHECK (status IN ('DRAFT','OPEN','CLOSED'))
+);
+
+-- Participación y respuestas separadas y sin vínculo (anonimato): la respuesta no guarda colaborador ni hora.
+CREATE TABLE IF NOT EXISTS hr_survey_participation (
+    tenant_id   UUID  NOT NULL,
+    survey_id   UUID  NOT NULL REFERENCES hr_climate_surveys(id),
+    employee_id UUID  NOT NULL REFERENCES employees(id),
+    PRIMARY KEY (tenant_id, survey_id, employee_id)
+);
+CREATE TABLE IF NOT EXISTS hr_survey_answers (
+    id          UUID   PRIMARY KEY,
+    tenant_id   UUID   NOT NULL,
+    survey_id   UUID   NOT NULL REFERENCES hr_climate_surveys(id),
+    org_unit_id UUID,
+    answers     JSONB  NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_hr_survey_answers ON hr_survey_answers (tenant_id, survey_id);
+
+CREATE TABLE IF NOT EXISTS hr_recognitions (
+    id               UUID          PRIMARY KEY,
+    tenant_id        UUID          NOT NULL,
+    from_employee_id UUID          NOT NULL REFERENCES employees(id),
+    to_employee_id   UUID          NOT NULL REFERENCES employees(id),
+    category         VARCHAR(60)   NOT NULL,
+    message          TEXT          NOT NULL,
+    is_public        BOOLEAN       NOT NULL,
+    created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_recognition_self CHECK (from_employee_id <> to_employee_id)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_recognitions_to ON hr_recognitions (tenant_id, to_employee_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS hr_events (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    kind        VARCHAR(15)   NOT NULL,
+    title       VARCHAR(150)  NOT NULL,
+    description TEXT,
+    starts_at   TIMESTAMPTZ   NOT NULL,
+    ends_at     TIMESTAMPTZ   NOT NULL,
+    location    VARCHAR(200),
+    capacity    INTEGER,
+    status      VARCHAR(10)   NOT NULL,
+    created_by  UUID          NOT NULL,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_event_status CHECK (status IN ('SCHEDULED','CANCELLED','HELD')),
+    CONSTRAINT ck_hr_event_dates CHECK (ends_at > starts_at)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_events_time ON hr_events (tenant_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS hr_event_registrations (
+    tenant_id     UUID         NOT NULL,
+    event_id      UUID         NOT NULL REFERENCES hr_events(id),
+    employee_id   UUID         NOT NULL REFERENCES employees(id),
+    registered_at TIMESTAMPTZ  NOT NULL,
+    PRIMARY KEY (tenant_id, event_id, employee_id)
+);
+
+-- ---------------- IA con supervisión humana (incremento 15) ----------------
+
+CREATE TABLE IF NOT EXISTS hr_ai_policies (
+    tenant_id              UUID           PRIMARY KEY,
+    enabled                BOOLEAN        NOT NULL,
+    features               JSONB          NOT NULL,
+    model                  VARCHAR(100),
+    monthly_token_limit    BIGINT         NOT NULL,
+    user_daily_token_limit BIGINT         NOT NULL,
+    input_cost_per_mtok    NUMERIC(12,4)  NOT NULL,
+    output_cost_per_mtok   NUMERIC(12,4)  NOT NULL,
+    updated_by             UUID           NOT NULL,
+    version                BIGINT         NOT NULL DEFAULT 0,
+    updated_at             TIMESTAMPTZ    NOT NULL,
+    CONSTRAINT ck_hr_ai_limits CHECK (monthly_token_limit >= 0 AND user_daily_token_limit >= 0 AND user_daily_token_limit <= monthly_token_limit),
+    CONSTRAINT ck_hr_ai_costs CHECK (input_cost_per_mtok >= 0 AND output_cost_per_mtok >= 0)
+);
+
+-- Traza append-only: huella SHA-256 del insumo, nunca el insumo ni la respuesta.
+CREATE TABLE IF NOT EXISTS hr_ai_runs (
+    id             UUID           PRIMARY KEY,
+    tenant_id      UUID           NOT NULL,
+    user_id        UUID           NOT NULL,
+    feature        VARCHAR(20)    NOT NULL,
+    prompt_version VARCHAR(40)    NOT NULL,
+    provider       VARCHAR(40)    NOT NULL,
+    model          VARCHAR(100),
+    input_tokens   BIGINT         NOT NULL,
+    output_tokens  BIGINT         NOT NULL,
+    cost_usd       NUMERIC(14,6)  NOT NULL,
+    status         VARCHAR(20)    NOT NULL,
+    latency_ms     BIGINT         NOT NULL,
+    subject_type   VARCHAR(20),
+    subject_id     UUID,
+    input_sha256   CHAR(64)       NOT NULL,
+    error          VARCHAR(200),
+    created_at     TIMESTAMPTZ    NOT NULL,
+    CONSTRAINT ck_hr_ai_run_status CHECK (status IN ('SUCCEEDED','FAILED','REJECTED_OUTPUT')),
+    CONSTRAINT ck_hr_ai_run_tokens CHECK (input_tokens >= 0 AND output_tokens >= 0)
+);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_runs_tenant ON hr_ai_runs (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_runs_user ON hr_ai_runs (tenant_id, user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS hr_ai_suggestions (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    run_id         UUID          NOT NULL REFERENCES hr_ai_runs(id),
+    feature        VARCHAR(20)   NOT NULL,
+    subject_type   VARCHAR(20)   NOT NULL,
+    subject_id     UUID          NOT NULL,
+    input_sha256   CHAR(64)      NOT NULL,
+    content        TEXT          NOT NULL,
+    status         VARCHAR(20)   NOT NULL,
+    requested_by   UUID          NOT NULL,
+    reviewed_by    UUID,
+    reviewed_at    TIMESTAMPTZ,
+    review_note    VARCHAR(2000),
+    final_content  TEXT,
+    version        BIGINT        NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ   NOT NULL,
+    CONSTRAINT ck_hr_ai_sugg_status CHECK (status IN ('PENDING_REVIEW','ACCEPTED','EDITED','REJECTED')),
+    CONSTRAINT ck_hr_ai_sugg_review CHECK ((status = 'PENDING_REVIEW') = (reviewed_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_subject ON hr_ai_suggestions (tenant_id, subject_type, subject_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_pending ON hr_ai_suggestions (tenant_id, feature, subject_id, input_sha256) WHERE status = 'PENDING_REVIEW';

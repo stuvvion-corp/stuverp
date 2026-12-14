@@ -25,6 +25,18 @@ enum class HrPermission {
     RECRUITMENT_READ, RECRUITMENT_WRITE, RECRUITMENT_APPROVE,
     /** Desempeño: ciclos, metas, evaluaciones de terceros, calibración, planes de mejora y matriz de talento. */
     PERFORMANCE_READ, PERFORMANCE_WRITE,
+    /** Desarrollo: catálogo y convocatorias de capacitación, requisitos por cargo, brechas, rutas y planes de carrera. */
+    DEVELOPMENT_READ, DEVELOPMENT_WRITE,
+    /** Planes de sucesión (confidencial). */
+    SUCCESSION_MANAGE,
+    /** Gestión institucional: publicaciones, comités/actas, tipos de solicitud y su aprobación, eventos, encuestas de clima. */
+    INSTITUTIONAL_READ, INSTITUTIONAL_WRITE,
+    /** Denuncias e investigaciones confidenciales (bandeja y asignación de investigadores). */
+    CASE_MANAGE,
+    /** Procesos disciplinarios: abrir/notificar y resolver/decidir apelaciones (separados). */
+    DISCIPLINARY_MANAGE, DISCIPLINARY_RESOLVE,
+    /** IA: configurar política del tenant (habilitación, modelo, límites, precios) y consultar consumo y trazas. */
+    AI_ADMIN,
     /** Documentos médicos y disciplinarios. Solo HR_ADMIN y OWNER. */
     CONFIDENTIAL_DOCS,
     /** Asignar/revocar roles de RR. HH. */
@@ -45,9 +57,13 @@ enum class HrRole(val permissions: Set<HrPermission>) {
             HrPermission.CONTRACT_READ, HrPermission.CONTRACT_WRITE,
             HrPermission.RECRUITMENT_READ, HrPermission.RECRUITMENT_WRITE,
             HrPermission.PERFORMANCE_READ, HrPermission.PERFORMANCE_WRITE,
+            HrPermission.DEVELOPMENT_READ, HrPermission.DEVELOPMENT_WRITE, HrPermission.SUCCESSION_MANAGE,
+            HrPermission.INSTITUTIONAL_READ, HrPermission.INSTITUTIONAL_WRITE, HrPermission.DISCIPLINARY_MANAGE,
         )
     ),
-    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ)),
+    /** Oficial de ética / comité de denuncias: solo la bandeja confidencial. */
+    ETHICS_OFFICER(setOf(HrPermission.ORG_READ, HrPermission.CASE_MANAGE)),
+    HR_ANALYST(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ, HrPermission.RECRUITMENT_READ, HrPermission.DEVELOPMENT_READ)),
     HR_AUDITOR(setOf(HrPermission.ORG_READ, HrPermission.EMPLOYEE_READ, HrPermission.AUDIT_READ, HrPermission.ATTENDANCE_READ, HrPermission.LEAVE_READ)),
 }
 
