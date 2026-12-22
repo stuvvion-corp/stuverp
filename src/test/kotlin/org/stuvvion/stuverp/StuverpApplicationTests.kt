@@ -1,29 +1,78 @@
 package org.stuvvion.stuverp
 
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.RSASSASigner
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
+import com.sun.net.httpserver.HttpServer
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.Date
+import java.util.UUID
 
 /**
  * Levanta el contexto completo con PostgreSQL real. Los servicios externos (Redis, Management, IA, correo) usan valores
  * ficticios: basta con que la configuración resuelva y los beans encajen. Se omite si no hay Docker.
  */
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class StuverpApplicationTests {
+    @LocalServerPort var port = 0
+    private val http = HttpClient.newHttpClient()
+
+    /** Token como los de Management: RS256 y `iss` en texto plano, no una URL. */
+    private fun token(role: String = "OWNER", issuer: String = "stuvvion-management-tenant", org: UUID = UUID.randomUUID()): String =
+        SignedJWT(
+            JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).build(),
+            JWTClaimsSet.Builder().issuer(issuer).audience("stuvvion-management").subject(UUID.randomUUID().toString())
+                .claim("org_id", org.toString()).claim("role", role).expirationTime(Date(System.currentTimeMillis() + 300_000)).build(),
+        ).apply { sign(RSASSASigner(key)) }.serialize()
+
+    private fun get(path: String, token: String? = null): HttpResponse<String> =
+        http.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).apply { token?.let { header("Authorization", "Bearer $it") } }.build(), HttpResponse.BodyHandlers.ofString())
 
     @Test
-    fun contextLoads() {
+    fun `acepta los tokens de Management y rechaza los demas`() {
+        assertEquals(200, get("/api/v1/erp/access/me", token()).statusCode())
+        assertEquals(401, get("/api/v1/erp/access/me", token(issuer = "otro")).statusCode())
+        assertEquals(401, get("/api/v1/erp/access/me").statusCode())
     }
 
     companion object {
         @Container
         @JvmStatic
         val postgres: PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
+
+        private val key = RSAKeyGenerator(2048).keyID("k1").generate()
+        private val jwks = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/jwks") { ex ->
+                val body = JWKSet(key.toPublicJWK()).toString().toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun stop() = jwks.stop(0)
 
         @JvmStatic
         @DynamicPropertySource
@@ -36,6 +85,7 @@ class StuverpApplicationTests {
             registry.add("POSTGRES_DB") { postgres.databaseName }
             registry.add("POSTGRES_USER") { postgres.username }
             registry.add("POSTGRES_PASSWORD") { postgres.password }
+            registry.add("MANAGEMENT_JWKS_URI") { "http://127.0.0.1:${jwks.address.port}/jwks" }
             registry.add("REDIS_TIMEOUT") { "2s" }
             registry.add("REDIS_URL") { "redis://localhost:6379" }
             // Base64 de 32 bytes nulos: clave ficticia, válida solo en longitud.
@@ -46,7 +96,7 @@ class StuverpApplicationTests {
 
         private val EXTERNAL_URLS = listOf(
             "CORS_ALLOWED_ORIGINS", "OPENAI_BASE_URL", "DEEPSEEK_BASE_URL",
-            "MANAGEMENT_JWKS_URI", "MANAGEMENT_BASE_URL", "MANAGEMENT_TOKEN_URL",
+            "MANAGEMENT_BASE_URL", "MANAGEMENT_TOKEN_URL",
         )
         private val EXTERNAL_VALUES = listOf(
             "REDIS_USERNAME", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY",

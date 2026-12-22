@@ -61,7 +61,8 @@ class ManagementSecurityConfig(
     fun jwtDecoder(): ReactiveJwtDecoder {
         val decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwksUri).build()
         val issuer = OAuth2TokenValidator<Jwt> { jwt ->
-            if (jwt.issuer?.toString() in allowedIssuers) OAuth2TokenValidatorResult.success()
+            // Management emite `iss` como texto plano: `jwt.issuer` exige una URL y lanzaría una excepción con todos sus tokens.
+            if (jwt.getClaimAsString("iss") in allowedIssuers) OAuth2TokenValidatorResult.success()
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "issuer no permitido", null))
         }
         val aud = OAuth2TokenValidator<Jwt> { jwt ->
