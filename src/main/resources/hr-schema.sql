@@ -1462,3 +1462,60 @@ CREATE TABLE IF NOT EXISTS hr_ai_suggestions (
 );
 CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_subject ON hr_ai_suggestions (tenant_id, subject_type, subject_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_hr_ai_sugg_pending ON hr_ai_suggestions (tenant_id, feature, subject_id, input_sha256) WHERE status = 'PENDING_REVIEW';
+
+-- ---------------- Onboarding (incremento 16) ----------------
+
+CREATE TABLE IF NOT EXISTS hr_onboarding_templates (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    code        VARCHAR(30)   NOT NULL,
+    name        VARCHAR(150)  NOT NULL,
+    position_id UUID          REFERENCES hr_positions(id),
+    items       JSONB         NOT NULL,
+    active      BOOLEAN       NOT NULL DEFAULT TRUE,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_hr_onb_tpl_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS hr_onboarding_plans (
+    id            UUID         PRIMARY KEY,
+    tenant_id     UUID         NOT NULL,
+    employee_id   UUID         NOT NULL REFERENCES employees(id),
+    template_id   UUID         REFERENCES hr_onboarding_templates(id),
+    start_date    DATE         NOT NULL,
+    status        VARCHAR(10)  NOT NULL,
+    started_by    UUID         NOT NULL,
+    completed_at  TIMESTAMPTZ,
+    cancel_reason VARCHAR(1000),
+    version       BIGINT       NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_onb_plan_status CHECK (status IN ('ACTIVE','COMPLETED','CANCELLED'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_hr_onb_plan_active ON hr_onboarding_plans (tenant_id, employee_id) WHERE status = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS ix_hr_onb_plan_emp ON hr_onboarding_plans (tenant_id, employee_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS hr_onboarding_tasks (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    plan_id     UUID          NOT NULL REFERENCES hr_onboarding_plans(id),
+    employee_id UUID          NOT NULL REFERENCES employees(id),
+    title       VARCHAR(150)  NOT NULL,
+    description VARCHAR(1000),
+    category    VARCHAR(15)   NOT NULL,
+    assignee    VARCHAR(10)   NOT NULL,
+    due_date    DATE          NOT NULL,
+    done        BOOLEAN       NOT NULL DEFAULT FALSE,
+    notes       VARCHAR(2000),
+    done_by     UUID,
+    done_at     TIMESTAMPTZ,
+    version     BIGINT        NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_hr_onb_task_cat CHECK (category IN ('DOCUMENTS','ACCESS','EQUIPMENT','TRAINING','INDUCTION','OTHER')),
+    CONSTRAINT ck_hr_onb_task_assignee CHECK (assignee IN ('HR','MANAGER','EMPLOYEE')),
+    CONSTRAINT ck_hr_onb_task_done CHECK (done = (done_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_hr_onb_task_plan ON hr_onboarding_tasks (tenant_id, plan_id);
+CREATE INDEX IF NOT EXISTS ix_hr_onb_task_due ON hr_onboarding_tasks (tenant_id, due_date) WHERE NOT done;

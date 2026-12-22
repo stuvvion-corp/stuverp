@@ -46,6 +46,8 @@ class ManagementSecurityConfig(
         .authorizeExchange { ex ->
             ex.pathMatchers("/openapi/**", "/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                 .pathMatchers("/actuator/**").denyAll()
+                // Portal de empleo: público a propósito; el tenant sale del subdominio y las defensas viven en el controlador.
+                .pathMatchers("/api/v1/public/jobs/**").permitAll()
                 // Operaciones de plataforma las hace Management, no este servicio.
                 .pathMatchers("/api/v1/admin/**").denyAll()
                 .anyExchange().authenticated()

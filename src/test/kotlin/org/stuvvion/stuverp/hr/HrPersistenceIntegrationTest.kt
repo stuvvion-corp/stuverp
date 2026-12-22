@@ -58,6 +58,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -864,5 +865,48 @@ class HrPersistenceIntegrationTest {
         assertNull(ai.findSuggestion(UUID.randomUUID(), s.id))
         // CHECK: una propuesta revisada exige revisor.
         assertFails { ai.updateSuggestion(s.copy(id = s.id, status = org.stuvvion.stuverp.core.model.hr.ai.SuggestionStatus.REJECTED, reviewedBy = null), 1) }
+    }
+
+    @Test
+    fun `onboarding en PostgreSQL - plantillas jsonb, plan unico activo, tareas y vencidas`() = runTest {
+        val ob = R2dbcHrOnboardingAdapter(db)
+        val t = UUID.randomUUID(); val u = UUID.randomUUID(); val now = Instant.now()
+        val emp = UUID.randomUUID()
+        db.sql("INSERT INTO tenants (id, name, database_name) VALUES (:id, 't', 'shared')").bind("id", t).fetch().rowsUpdated().awaitSingleOrNull()
+        db.sql("INSERT INTO employees (id, tenant_id, first_name, last_name, tax_id, base_salary, hired_at) VALUES (:id, :t, 'Ana', 'Paz', :tax, 500, CURRENT_DATE)")
+            .bind("id", emp).bind("t", t).bind("tax", emp.toString().take(13)).fetch().rowsUpdated().awaitSingleOrNull()
+        val tpl = org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingTemplate(UUID.randomUUID(), t, "GEN", "General", null,
+            listOf(org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingItem("Accesos", org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingCategory.ACCESS,
+                org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingAssignee.HR, 1, "TI")), true, 0, now, now)
+        ob.insertTemplate(tpl)
+        assertEquals(tpl.items, ob.findTemplate(t, tpl.id)!!.items)
+        assertTrue(ob.templateCodeExists(t, "GEN", null)); assertFalse(ob.templateCodeExists(t, "GEN", tpl.id))
+        assertEquals(1, ob.updateTemplate(tpl.copy(active = false), 0)!!.version); assertNull(ob.updateTemplate(tpl, 0))
+        assertTrue(ob.templates(t, false).isEmpty()); assertEquals(1, ob.templates(t, true).size)
+        val plan = org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingPlan(UUID.randomUUID(), t, emp, tpl.id, java.time.LocalDate.now().minusDays(5),
+            org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingStatus.ACTIVE, u, null, null, 0, now, now)
+        ob.insertPlan(plan)
+        assertFails { ob.insertPlan(plan.copy(id = UUID.randomUUID())) } // un solo plan activo por colaborador
+        val task = org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingTask(UUID.randomUUID(), t, plan.id, emp, "Accesos", null,
+            org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingCategory.ACCESS, org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingAssignee.HR,
+            java.time.LocalDate.now().minusDays(4), false, null, null, null, 0, now)
+        ob.insertTasks(listOf(task))
+        assertEquals(1, ob.overdueTasks(t, java.time.LocalDate.now()).size)
+        assertEquals(1, ob.updateTask(task.copy(done = true, doneBy = u, doneAt = now), 0)!!.version)
+        assertNull(ob.updateTask(task.copy(done = true, doneBy = u, doneAt = now), 0))
+        assertTrue(ob.overdueTasks(t, java.time.LocalDate.now()).isEmpty())
+        assertEquals(1, ob.updatePlan(plan.copy(status = org.stuvvion.stuverp.core.model.hr.onboarding.OnboardingStatus.COMPLETED, completedAt = now), 0)!!.version)
+        assertNull(ob.activePlan(t, emp)); assertEquals(1, ob.plansByEmployee(t, emp).size)
+        assertTrue(ob.plans(UUID.randomUUID(), null).isEmpty())
+    }
+
+    @Test
+    fun `portal - tenant por subdominio solo si esta activo`() = runTest {
+        val a = UUID.randomUUID(); val b = UUID.randomUUID()
+        db.sql("INSERT INTO tenants (id, name, subdomain, database_name, is_active) VALUES (:id, 'A', 'acme-portal', 'shared', TRUE)").bind("id", a).fetch().rowsUpdated().awaitSingleOrNull()
+        db.sql("INSERT INTO tenants (id, name, subdomain, database_name, is_active) VALUES (:id, 'B', 'inactiva-portal', 'shared', FALSE)").bind("id", b).fetch().rowsUpdated().awaitSingleOrNull()
+        val port = R2dbcHrPortalTenantAdapter(db)
+        assertEquals(a, port.tenantIdBySubdomain("ACME-portal"))
+        assertNull(port.tenantIdBySubdomain("inactiva-portal")); assertNull(port.tenantIdBySubdomain("no-existe"))
     }
 }

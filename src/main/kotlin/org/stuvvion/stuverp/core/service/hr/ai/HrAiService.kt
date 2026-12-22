@@ -176,7 +176,7 @@ class HrAiService(
 
     // ---------------- Núcleo ----------------
 
-    private suspend fun suggest(actor: HrActor, feature: AiFeature, prompt: HrPrompts.Prompt, user: String, subjectType: String, subjectId: UUID, maxOut: Int,
+    internal suspend fun suggest(actor: HrActor, feature: AiFeature, prompt: HrPrompts.Prompt, user: String, subjectType: String, subjectId: UUID, maxOut: Int,
                                 validate: (String) -> String?): AiSuggestion {
         val policy = requirePolicy(actor, feature)
         val hash = sha256(prompt.version + "\n" + user)
@@ -193,7 +193,7 @@ class HrAiService(
     }
 
     /** Llama al proveedor fuera de toda transacción y registra la traza (éxito o fallo) en su propia transacción. */
-    private suspend fun invoke(actor: HrActor, policy: AiTenantPolicy, feature: AiFeature, prompt: HrPrompts.Prompt, user: String, maxOut: Int,
+    internal suspend fun invoke(actor: HrActor, policy: AiTenantPolicy, feature: AiFeature, prompt: HrPrompts.Prompt, user: String, maxOut: Int,
                                subjectType: String?, subjectId: UUID?, validate: (String) -> String?): Pair<AiRun, String> {
         val estimate = (prompt.system.length + user.length) / 3L + maxOut
         checkLimits(actor, policy, estimate)
@@ -229,7 +229,7 @@ class HrAiService(
     private suspend fun recordSkipped(actor: HrActor, policy: AiTenantPolicy, feature: AiFeature, prompt: HrPrompts.Prompt, input: String): UUID =
         record(actor, policy, feature, prompt, null, 0, 0, AiRunStatus.SUCCEEDED, System.nanoTime(), null, null, sha256(input), "sin fuentes: no se invocó al modelo").id
 
-    private suspend fun requirePolicy(actor: HrActor, feature: AiFeature): AiTenantPolicy {
+    internal suspend fun requirePolicy(actor: HrActor, feature: AiFeature): AiTenantPolicy {
         val p = repo.policy(actor.tenantId)
         if (p == null || !p.enabled) throw HrForbiddenException("La IA no está habilitada para la organización")
         if (feature !in p.features) throw HrForbiddenException("La función $feature no está habilitada")
@@ -246,7 +246,11 @@ class HrAiService(
     private suspend fun canReview(actor: HrActor, s: AiSuggestion): Boolean = when (s.feature) {
         AiFeature.CV_EXTRACTION -> actor.can(HrPermission.RECRUITMENT_WRITE)
         AiFeature.TRAINING_PLAN -> actor.can(HrPermission.DEVELOPMENT_WRITE) || isManagerRequest(actor, s.subjectId)
-        AiFeature.POLICY_QA -> false
+        AiFeature.INTERVIEW_GUIDE, AiFeature.SELECTION_SUMMARY -> actor.can(HrPermission.RECRUITMENT_WRITE)
+        AiFeature.PAYROLL_EXPLAIN -> actor.can(HrPermission.PAYROLL_READ) || s.requestedBy == actor.userId
+        AiFeature.ATTENDANCE_PATTERNS -> actor.can(HrPermission.ATTENDANCE_READ) || s.requestedBy == actor.userId
+        AiFeature.EXEC_REPORT, AiFeature.DOCUMENT_DRAFT -> s.requestedBy == actor.userId
+        AiFeature.POLICY_QA, AiFeature.ASSISTANT -> false
     }
 
     private suspend fun isManagerRequest(actor: HrActor, employeeId: UUID): Boolean = runCatching {
@@ -284,6 +288,9 @@ class HrAiService(
         const val ENTITY_SUGGESTION = "AI_SUGGESTION"
         const val SUBJECT_CANDIDATE = "CANDIDATE"
         const val SUBJECT_EMPLOYEE = "EMPLOYEE"
+        const val SUBJECT_VACANCY = "VACANCY"
+        const val SUBJECT_APPLICATION = "APPLICATION"
+        const val SUBJECT_TENANT = "TENANT"
         const val NOT_FOUND = "No encontré esta información en las publicaciones vigentes."
         private const val MAX_CV_CHARS = 40_000
         private const val MAX_DOC_CHARS = 12_000

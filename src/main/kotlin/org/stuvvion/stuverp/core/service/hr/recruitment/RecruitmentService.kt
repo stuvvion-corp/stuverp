@@ -99,6 +99,10 @@ data class ImportResult(val row: Int, val candidateId: UUID?, val applicationId:
 
 data class HireResult(val application: JobApplication, val employee: EmployeeRecord)
 
+data class PortalVacancy(val id: UUID, val title: String, val description: String?, val requirements: String?, val contractType: String, val closesOn: LocalDate?)
+
+data class PortalReceipt(val reference: UUID, val vacancyTitle: String)
+
 data class CandidateFile(val fileName: String, val contentType: String, val sha256: String, val bytes: ByteArray)
 
 /**
@@ -336,6 +340,10 @@ class RecruitmentService(
     /** Hoja de vida u otro soporte (PDF/PNG/JPEG validados por firma de bytes). Se guarda el objeto y luego el registro (con compensación). */
     suspend fun uploadDocument(candidateId: UUID, kind: CandidateDocumentKind, file: UploadedFile): CandidateDocument {
         val actor = access.require(HrPermission.RECRUITMENT_WRITE)
+        return storeDocument(actor, candidateId, kind, file)
+    }
+
+    private suspend fun storeDocument(actor: HrActor, candidateId: UUID, kind: CandidateDocumentKind, file: UploadedFile): CandidateDocument {
         val f = EmployeeDocumentService.validateFile(file)
         val cand = loadCandidate(actor, candidateId)
         if (cand.anonymized) throw HrConflictException("El candidato fue anonimizado")
@@ -587,6 +595,38 @@ class RecruitmentService(
         }
     }
 
+    // ---------------- Portal de empleo (público) ----------------
+
+    /** Vacantes que el tenant publicó y siguen abiertas; sin datos internos (presupuesto, solicitud, plazas). */
+    suspend fun portalVacancies(tenantId: UUID): List<PortalVacancy> =
+        repo.listVacancies(tenantId, VacancyStatus.OPEN).filter { it.published && it.filled < it.openings && (it.closesOn == null || !it.closesOn.isBefore(today())) }
+            .map { PortalVacancy(it.id, it.title, it.description, it.requirements, it.contractType, it.closesOn) }
+
+    /**
+     * Postulación desde el portal, sin sesión: exige consentimiento explícito, reutiliza el candidato por identificación (sin modificarlo,
+     * para que nadie altere datos ajenos) y es idempotente: repetir la postulación responde igual y no revela si la persona ya existía.
+     */
+    suspend fun portalApply(tenantId: UUID, vacancyId: UUID, cmd: CandidateCommand, consent: ConsentCommand, cv: UploadedFile?): PortalReceipt {
+        val actor = HrActor(PORTAL_USER, tenantId, emptySet(), false)
+        val c = validateCandidate(cmd.copy(source = PORTAL_SOURCE))
+        val (consentVersion, retention) = validateConsent(consent)
+        val vacancy = repo.findVacancy(tenantId, vacancyId)?.takeIf { it.published && it.status == VacancyStatus.OPEN && it.filled < it.openings &&
+            (it.closesOn == null || !it.closesOn.isBefore(today())) } ?: throw HrNotFoundException("La vacante no está disponible")
+        val checked = cv?.let { EmployeeDocumentService.validateFile(it) }
+        val receipt = PortalReceipt(UUID.randomUUID(), vacancy.title)
+        val candidateId = uow.inTransaction {
+            val existing = c.idNumber?.let { repo.candidateByIdNumber(tenantId, it) }?.takeIf { !it.anonymized }
+            val cand = existing ?: insertCandidate(actor, c, consentVersion, retention)
+            try { applyInternal(actor, vacancyId, cand, PORTAL_SOURCE) } catch (_: HrConflictException) { /* ya postuló: respuesta uniforme */ }
+            cand.id.takeIf { existing == null }
+        }
+        // El CV solo se adjunta a candidatos nuevos: un tercero no puede añadir archivos al expediente de otra persona.
+        if (checked != null && candidateId != null) {
+            runCatching { storeDocument(actor, candidateId, CandidateDocumentKind.CV, UploadedFile(checked.fileName, checked.contentType, checked.bytes)) }
+        }
+        return receipt
+    }
+
     // ---------------- Reglas internas ----------------
 
     private suspend fun requireCompensation(p: HrPermission, write: Boolean = true): HrActor {
@@ -762,6 +802,9 @@ class RecruitmentService(
     private fun today() = LocalDate.now(DEFAULT_ZONE)
 
     companion object {
+        /** Actor técnico del portal público (sin permisos); queda en la auditoría de lo que hace una persona externa. */
+        val PORTAL_USER: UUID = UUID(0, 1)
+        const val PORTAL_SOURCE = "PORTAL"
         const val ENTITY_REQUISITION = "JOB_REQUISITION"
         const val ENTITY_VACANCY = "VACANCY"
         const val ENTITY_STAGE = "PIPELINE_STAGE"

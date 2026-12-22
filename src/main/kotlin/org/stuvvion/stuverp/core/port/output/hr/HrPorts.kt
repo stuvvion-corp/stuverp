@@ -32,6 +32,7 @@ import org.stuvvion.stuverp.core.model.hr.performance.*
 import org.stuvvion.stuverp.core.model.hr.development.*
 import org.stuvvion.stuverp.core.model.hr.relations.*
 import org.stuvvion.stuverp.core.model.hr.ai.*
+import org.stuvvion.stuverp.core.model.hr.onboarding.*
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -536,4 +537,30 @@ interface HrAiRepositoryPort {
     suspend fun pendingSuggestion(tenantId: UUID, feature: AiFeature, subjectId: UUID, inputSha256: String): AiSuggestion?
     suspend fun suggestions(tenantId: UUID, subjectType: String?, subjectId: UUID?, status: SuggestionStatus?): List<AiSuggestion>
     suspend fun updateSuggestion(s: AiSuggestion, expectedVersion: Long): AiSuggestion?
+}
+
+interface HrOnboardingRepositoryPort {
+    suspend fun findTemplate(tenantId: UUID, id: UUID): OnboardingTemplate?
+    suspend fun templates(tenantId: UUID, includeInactive: Boolean): List<OnboardingTemplate>
+    suspend fun templateCodeExists(tenantId: UUID, code: String, excludeId: UUID?): Boolean
+    suspend fun insertTemplate(t: OnboardingTemplate)
+    suspend fun updateTemplate(t: OnboardingTemplate, expectedVersion: Long): OnboardingTemplate?
+
+    suspend fun findPlan(tenantId: UUID, id: UUID): OnboardingPlan?
+    suspend fun activePlan(tenantId: UUID, employeeId: UUID): OnboardingPlan?
+    suspend fun plansByEmployee(tenantId: UUID, employeeId: UUID): List<OnboardingPlan>
+    suspend fun plans(tenantId: UUID, status: OnboardingStatus?): List<OnboardingPlan>
+    suspend fun insertPlan(p: OnboardingPlan)
+    suspend fun updatePlan(p: OnboardingPlan, expectedVersion: Long): OnboardingPlan?
+
+    suspend fun tasks(tenantId: UUID, planId: UUID): List<OnboardingTask>
+    suspend fun insertTasks(tasks: List<OnboardingTask>)
+    suspend fun updateTask(t: OnboardingTask, expectedVersion: Long): OnboardingTask?
+    /** Tareas abiertas vencidas de planes activos. */
+    suspend fun overdueTasks(tenantId: UUID, before: LocalDate): List<OnboardingTask>
+}
+
+/** Resuelve el tenant del portal público a partir del subdominio publicado (solo organizaciones activas). */
+interface HrPortalTenantPort {
+    suspend fun tenantIdBySubdomain(subdomain: String): UUID?
 }
