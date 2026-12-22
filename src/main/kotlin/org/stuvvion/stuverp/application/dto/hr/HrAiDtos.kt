@@ -22,3 +22,9 @@ data class AiPolicyRequest(
 data class TrainingPlanRequest(val targetPositionId: UUID? = null)
 data class PolicyQuestionRequest(val question: String)
 data class SuggestionReviewRequest(val version: Long, val decision: SuggestionStatus, val editedContent: String? = null, val note: String? = null)
+
+data class PayslipExplainRequest(val employeeId: UUID? = null, val runId: UUID)
+data class AttendancePatternsRequest(val employeeId: UUID? = null, val from: java.time.LocalDate, val to: java.time.LocalDate)
+data class ExecutiveReportRequest(val year: Int? = null)
+data class DraftDocumentRequest(val kind: org.stuvvion.stuverp.core.service.hr.ai.DocumentKind, val instructions: String)
+data class AssistantRequest(val question: String)

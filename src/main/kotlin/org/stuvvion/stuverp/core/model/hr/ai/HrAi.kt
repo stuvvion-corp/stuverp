@@ -16,6 +16,20 @@ enum class AiFeature(val requiresReview: Boolean) {
     POLICY_QA(false),
     /** Agente de capacitación: propone un plan de desarrollo a partir de la brecha calculada y el catálogo. */
     TRAINING_PLAN(true),
+    /** Agente de entrevistas: guía estructurada y matriz de evaluación para una vacante. */
+    INTERVIEW_GUIDE(true),
+    /** Agente de selección: explica el cruce de requisitos y evidencia de una postulación; no recomienda ni descarta. */
+    SELECTION_SUMMARY(true),
+    /** Agente de nómina: explica en lenguaje claro un rol de pagos y señala descuadres aritméticos. */
+    PAYROLL_EXPLAIN(true),
+    /** Agente de asistencia: describe patrones y anomalías de un período; no sanciona. */
+    ATTENDANCE_PATTERNS(true),
+    /** Agente de analítica: narrativa ejecutiva a partir de los indicadores autorizados. */
+    EXEC_REPORT(true),
+    /** Agente documental: borrador de memorando, circular o comunicado. */
+    DOCUMENT_DRAFT(true),
+    /** Asistente empresarial de solo lectura: responde con indicadores y publicaciones autorizadas. */
+    ASSISTANT(false),
 }
 
 /** Política de IA del tenant. Sin política, o deshabilitada, la IA no se usa (fail-closed). Precios como datos (USD por millón de tokens). */
