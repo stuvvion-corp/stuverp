@@ -1,0 +1,59 @@
+package org.stuvvion.stuverp.application.rest.gl
+
+import jakarta.validation.Valid
+import jakarta.validation.constraints.*
+import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.*
+import org.stuvvion.stuverp.core.service.inventory.InventoryService
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.util.UUID
+
+data class WarehouseRequest(@field:NotBlank @field:Size(max = 20) val code: String, @field:NotBlank @field:Size(max = 150) val name: String)
+data class ItemRequest(
+    @field:NotBlank @field:Size(max = 40) val sku: String, @field:NotBlank @field:Size(max = 200) val name: String, @field:NotBlank @field:Size(max = 10) val unit: String,
+    @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 3) val minStock: BigDecimal = BigDecimal.ZERO,
+)
+data class ReceiptRequest(
+    @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
+    @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal, @field:NotNull val date: LocalDate,
+    @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
+)
+data class IssueRequest(
+    @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
+    @field:NotNull val date: LocalDate, @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
+)
+data class TransferRequest(
+    @field:NotNull val itemId: UUID, @field:NotNull val fromWarehouseId: UUID, @field:NotNull val toWarehouseId: UUID,
+    @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal, @field:NotNull val date: LocalDate,
+    @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
+)
+data class AdjustRequest(
+    @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 3) val countedQuantity: BigDecimal,
+    @field:NotNull val date: LocalDate, @field:NotBlank @field:Size(max = 100) val reason: String, @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal? = null,
+)
+
+/** Inventario y bodegas (solo OWNER por ahora). */
+@RestController
+@RequestMapping("/api/v1/inventory")
+class InventoryController(private val inv: InventoryService) {
+    @GetMapping("/warehouses") suspend fun warehouses() = inv.warehouses()
+    @PostMapping("/warehouses") @ResponseStatus(HttpStatus.CREATED) suspend fun createWarehouse(@Valid @RequestBody r: WarehouseRequest) = inv.createWarehouse(r.code, r.name)
+    @GetMapping("/items") suspend fun items(@RequestParam(defaultValue = "false") includeInactive: Boolean) = inv.items(includeInactive)
+    @PostMapping("/items") @ResponseStatus(HttpStatus.CREATED) suspend fun createItem(@Valid @RequestBody r: ItemRequest) = inv.createItem(r.sku, r.name, r.unit, r.minStock)
+
+    @PostMapping("/receipts") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun receive(@Valid @RequestBody r: ReceiptRequest) = inv.receive(r.itemId, r.warehouseId, r.quantity, r.unitCost, r.date, r.reference, "MANUAL", r.sourceRef)
+    @PostMapping("/issues") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun issue(@Valid @RequestBody r: IssueRequest) = inv.issue(r.itemId, r.warehouseId, r.quantity, r.date, r.reference, "MANUAL", r.sourceRef)
+    @PostMapping("/transfers") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun transfer(@Valid @RequestBody r: TransferRequest) = inv.transfer(r.itemId, r.fromWarehouseId, r.toWarehouseId, r.quantity, r.date, r.reference, r.sourceRef).let { mapOf("out" to it.first, "in" to it.second) }
+    @PostMapping("/adjustments")
+    suspend fun adjust(@Valid @RequestBody r: AdjustRequest) = mapOf("movement" to inv.adjustToCount(r.itemId, r.warehouseId, r.countedQuantity, r.date, r.reason, r.unitCost))
+
+    @GetMapping("/stock") suspend fun stock(@RequestParam(required = false) itemId: UUID?, @RequestParam(required = false) warehouseId: UUID?) = inv.stock(itemId, warehouseId)
+    @GetMapping("/stock/low") suspend fun low() = inv.lowStock()
+    @GetMapping("/valuation") suspend fun valuation() = inv.valuation()
+    @GetMapping("/items/{id}/kardex")
+    suspend fun kardex(@PathVariable id: UUID, @RequestParam(required = false) warehouseId: UUID?, @RequestParam from: LocalDate, @RequestParam to: LocalDate) = inv.kardex(id, warehouseId, from, to)
+}

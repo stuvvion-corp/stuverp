@@ -103,3 +103,56 @@ CREATE TABLE IF NOT EXISTS bank_statement_lines (
 -- Una línea del libro mayor solo puede conciliarse con una línea de extracto.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_bank_line_gl ON bank_statement_lines (matched_gl_line_id) WHERE matched_gl_line_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_bank_lines_acct ON bank_statement_lines (tenant_id, bank_account_id, line_date);
+
+-- =====================================================================
+-- Inventario y bodegas. Costo promedio ponderado por (ítem, bodega). El kardex (inv_movements) es inmutable;
+-- inv_stock es la proyección que se actualiza bajo bloqueo de fila dentro de la misma transacción del movimiento.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS inv_warehouses (
+    id        UUID         PRIMARY KEY,
+    tenant_id UUID         NOT NULL,
+    code      VARCHAR(20)  NOT NULL,
+    name      VARCHAR(150) NOT NULL,
+    active    BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_inv_wh_code UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS inv_items (
+    id        UUID          PRIMARY KEY,
+    tenant_id UUID          NOT NULL,
+    sku       VARCHAR(40)   NOT NULL,
+    name      VARCHAR(200)  NOT NULL,
+    unit      VARCHAR(10)   NOT NULL,
+    min_stock NUMERIC(18,3) NOT NULL DEFAULT 0 CHECK (min_stock >= 0),
+    active    BOOLEAN       NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_inv_item_sku UNIQUE (tenant_id, sku)
+);
+CREATE TABLE IF NOT EXISTS inv_stock (
+    tenant_id    UUID          NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    warehouse_id UUID          NOT NULL REFERENCES inv_warehouses (id),
+    quantity     NUMERIC(18,3) NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+    avg_cost     NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (avg_cost >= 0),
+    PRIMARY KEY (item_id, warehouse_id)
+);
+CREATE TABLE IF NOT EXISTS inv_movements (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    number       BIGINT        NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    warehouse_id UUID          NOT NULL REFERENCES inv_warehouses (id),
+    type         VARCHAR(16)   NOT NULL CHECK (type IN ('RECEIPT','ISSUE','TRANSFER_OUT','TRANSFER_IN','ADJUST_IN','ADJUST_OUT')),
+    quantity     NUMERIC(18,3) NOT NULL CHECK (quantity <> 0),   -- con signo: entrada (+), salida (−)
+    unit_cost    NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    total_cost   NUMERIC(18,2) NOT NULL,                          -- con signo
+    move_date    DATE          NOT NULL,
+    reference    VARCHAR(100),
+    source       VARCHAR(30)   NOT NULL,
+    source_ref   VARCHAR(100),
+    transfer_id  UUID,
+    created_by   UUID          NOT NULL,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_inv_mov_number UNIQUE (tenant_id, number),
+    CONSTRAINT ux_inv_mov_source UNIQUE (tenant_id, source, source_ref)
+);
+CREATE INDEX IF NOT EXISTS ix_inv_mov_item ON inv_movements (tenant_id, item_id, warehouse_id, move_date, number);
+CREATE TABLE IF NOT EXISTS inv_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
