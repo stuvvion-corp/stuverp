@@ -240,3 +240,46 @@ CREATE TABLE IF NOT EXISTS pur_payments (
     created_by UUID          NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pur_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- =====================================================================
+-- Ventas y cuentas por cobrar. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS ar_customers (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    id_type        VARCHAR(2)    NOT NULL CHECK (id_type IN ('04','05','06','07')),   -- RUC, cédula, pasaporte, consumidor final (tabla SRI)
+    identification VARCHAR(20)   NOT NULL,
+    name           VARCHAR(200)  NOT NULL,
+    email          VARCHAR(200),
+    credit_days    INT           NOT NULL DEFAULT 0 CHECK (credit_days BETWEEN 0 AND 365),
+    credit_limit   NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),         -- 0 = sin límite
+    active         BOOLEAN       NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_ar_customer UNIQUE (tenant_id, identification)
+);
+CREATE TABLE IF NOT EXISTS ar_invoices (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    customer_id UUID          NOT NULL REFERENCES ar_customers (id),
+    number      VARCHAR(40)   NOT NULL,
+    issue_date  DATE          NOT NULL,
+    due_date    DATE          NOT NULL,
+    subtotal    NUMERIC(18,2) NOT NULL CHECK (subtotal > 0),
+    tax         NUMERIC(18,2) NOT NULL CHECK (tax >= 0),
+    paid        NUMERIC(18,2) NOT NULL DEFAULT 0,
+    source      VARCHAR(30)   NOT NULL DEFAULT 'MANUAL',
+    source_ref  VARCHAR(100),                                                             -- p. ej. clave de acceso del comprobante autorizado
+    created_by  UUID          NOT NULL,
+    CONSTRAINT ux_ar_invoice UNIQUE (tenant_id, customer_id, number),
+    CONSTRAINT ck_ar_invoice_paid CHECK (paid >= 0 AND paid <= subtotal + tax),
+    CONSTRAINT ck_ar_invoice_due CHECK (due_date >= issue_date)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ar_invoice_source ON ar_invoices (tenant_id, source, source_ref) WHERE source_ref IS NOT NULL;
+CREATE TABLE IF NOT EXISTS ar_receipts (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    invoice_id UUID          NOT NULL REFERENCES ar_invoices (id),
+    amount     NUMERIC(18,2) NOT NULL CHECK (amount > 0),
+    receipt_date DATE        NOT NULL,
+    reference  VARCHAR(100),
+    created_by UUID          NOT NULL
+);

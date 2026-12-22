@@ -3,17 +3,19 @@ package org.stuvvion.stuverp.core.model.erp
 import java.time.Instant
 import java.util.UUID
 
-enum class ErpPermission { GL_READ, GL_WRITE, GL_CLOSE, BANK_READ, BANK_WRITE, INV_READ, INV_WRITE, PUR_READ, PUR_WRITE, PUR_APPROVE, PUR_RECEIVE, PUR_PAY, ACCESS_ADMIN }
+enum class ErpPermission { GL_READ, GL_WRITE, GL_CLOSE, BANK_READ, BANK_WRITE, INV_READ, INV_WRITE, PUR_READ, PUR_WRITE, PUR_APPROVE, PUR_RECEIVE, PUR_PAY, AR_READ, AR_WRITE, AR_COLLECT, ACCESS_ADMIN }
 
 /** Roles con separación de funciones: quien registra no cierra períodos; quien maneja bodega no asienta; el auditor solo lee. */
 enum class ErpRole(val permissions: Set<ErpPermission>) {
-    ACCOUNTANT(setOf(ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.BANK_READ)),
-    TREASURER(setOf(ErpPermission.BANK_READ, ErpPermission.BANK_WRITE, ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.PUR_READ, ErpPermission.PUR_PAY)),
-    FINANCE_CONTROLLER(setOf(ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.GL_CLOSE, ErpPermission.BANK_READ, ErpPermission.BANK_WRITE, ErpPermission.INV_READ, ErpPermission.PUR_READ, ErpPermission.PUR_APPROVE)),
+    ACCOUNTANT(setOf(ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.BANK_READ, ErpPermission.AR_READ, ErpPermission.AR_WRITE)),
+    TREASURER(setOf(ErpPermission.BANK_READ, ErpPermission.BANK_WRITE, ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.PUR_READ, ErpPermission.PUR_PAY, ErpPermission.AR_READ, ErpPermission.AR_COLLECT)),
+    FINANCE_CONTROLLER(setOf(ErpPermission.GL_READ, ErpPermission.GL_WRITE, ErpPermission.GL_CLOSE, ErpPermission.BANK_READ, ErpPermission.BANK_WRITE, ErpPermission.INV_READ, ErpPermission.PUR_READ, ErpPermission.PUR_APPROVE, ErpPermission.AR_READ, ErpPermission.AR_WRITE, ErpPermission.AR_COLLECT)),
     WAREHOUSE_MANAGER(setOf(ErpPermission.INV_READ, ErpPermission.INV_WRITE, ErpPermission.PUR_READ, ErpPermission.PUR_RECEIVE)),
     /** Compra y registra facturas de proveedor; NO aprueba ni paga (separación de funciones). */
     PURCHASER(setOf(ErpPermission.PUR_READ, ErpPermission.PUR_WRITE, ErpPermission.INV_READ)),
-    ERP_AUDITOR(setOf(ErpPermission.GL_READ, ErpPermission.BANK_READ, ErpPermission.INV_READ, ErpPermission.PUR_READ)),
+    /** Vende y registra facturas de venta; NO cobra (separación de funciones). */
+    SALES(setOf(ErpPermission.AR_READ, ErpPermission.AR_WRITE)),
+    ERP_AUDITOR(setOf(ErpPermission.GL_READ, ErpPermission.BANK_READ, ErpPermission.INV_READ, ErpPermission.PUR_READ, ErpPermission.AR_READ)),
 }
 
 data class ErpRoleGrant(val tenantId: UUID, val userId: UUID, val role: ErpRole, val grantedBy: UUID, val grantedAt: Instant)
