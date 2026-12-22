@@ -180,6 +180,9 @@ class PurchasingService(
 
     suspend fun bills(openOnly: Boolean = false) = repo.bills(actor(ErpPermission.PUR_READ).tenantId, openOnly)
 
+    /** Facturas de proveedor del período (PUR_READ), para reportes tributarios. */
+    suspend fun billsBetween(from: LocalDate, to: LocalDate) = repo.billsBetween(actor(ErpPermission.PUR_READ).tenantId, from, to)
+
     /** Antigüedad de saldos por proveedor a una fecha. */
     suspend fun aging(asOf: LocalDate): List<AgingRow> {
         val t = actor(ErpPermission.PUR_READ).tenantId

@@ -133,3 +133,10 @@ class ReceivablesController(private val svc: org.stuvvion.stuverp.core.service.r
     suspend fun collect(@PathVariable id: UUID, @Valid @RequestBody r: CollectRequest) = svc.collect(id, r.amount, r.date, r.bankAccountCode ?: "1.1.1.02", r.reference)
     @GetMapping("/aging") suspend fun aging(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) asOf: LocalDate) = svc.aging(asOf)
 }
+
+// ---------------- Reportes tributarios ----------------
+@RestController @RequestMapping("/api/v1/tax")
+class TaxReportController(private val tax: org.stuvvion.stuverp.core.service.tax.TaxReportService) {
+    @GetMapping("/vat/{year}/{month}") suspend fun vat(@PathVariable year: Int, @PathVariable month: Int) = tax.vatSummary(year, month)
+    @GetMapping("/ats-draft/{year}/{month}") suspend fun ats(@PathVariable year: Int, @PathVariable month: Int) = tax.atsDraft(year, month)
+}

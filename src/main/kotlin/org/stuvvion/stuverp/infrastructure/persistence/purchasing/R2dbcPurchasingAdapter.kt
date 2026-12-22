@@ -79,6 +79,8 @@ class R2dbcPurchasingAdapter(@Qualifier("writeDatabaseClient") private val db: D
         db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND id = :id" + if (lock) " FOR UPDATE" else "").bind("t", tenantId).bind("id", id).map(::toBill).awaitOneOrNull()
     override suspend fun bills(tenantId: UUID, openOnly: Boolean) =
         db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND (NOT :o OR paid < subtotal + tax) ORDER BY due_date, number LIMIT 1000").bind("t", tenantId).bind("o", openOnly).map(::toBill).flow().toList()
+    override suspend fun billsBetween(tenantId: UUID, from: LocalDate, to: LocalDate) =
+        db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND bill_date BETWEEN :f AND :to ORDER BY bill_date, number").bind("t", tenantId).bind("f", from).bind("to", to).map(::toBill).flow().toList()
     override suspend fun setBillPaid(tenantId: UUID, id: UUID, paid: BigDecimal) {
         db.sql("UPDATE pur_bills SET paid = :p WHERE tenant_id = :t AND id = :id").bind("p", paid).bind("t", tenantId).bind("id", id).fetch().awaitRowsUpdated()
     }

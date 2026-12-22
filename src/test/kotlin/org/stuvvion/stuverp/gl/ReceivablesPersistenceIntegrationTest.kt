@@ -70,6 +70,7 @@ class ReceivablesPersistenceIntegrationTest {
         val i = ar.registerInvoice(c.id, "001-001-000000001", d, bd("100"), bd("15"), "EINVOICE", "KEY-1")
         ar.collect(i.id, bd("115"), d.plusDays(3))
         assertTrue(ar.invoices(openOnly = true).isEmpty())
+        assertEquals(1, ar.invoicesBetween(d, d).size); assertTrue(ar.invoicesBetween(d.plusDays(1), d.plusDays(5)).isEmpty())
         val tb = gl.trialBalance(null, d.plusDays(10)); assertTrue(tb.balanced)
         fun bal(code: String) = tb.rows.first { it.code == code }.let { it.debit - it.credit }
         assertEquals(0, BigDecimal.ZERO.compareTo(bal("1.1.2.01"))); assertEquals(0, bd("115").compareTo(bal("1.1.1.02")))

@@ -23,6 +23,8 @@ interface PurchasingRepositoryPort {
     suspend fun insertBill(b: SupplierBill): Boolean
     suspend fun bill(tenantId: UUID, id: UUID, lock: Boolean): SupplierBill?
     suspend fun bills(tenantId: UUID, openOnly: Boolean): List<SupplierBill>
+    /** Facturas de proveedor con fecha en el rango (sin tope): base de los reportes tributarios. */
+    suspend fun billsBetween(tenantId: UUID, from: java.time.LocalDate, to: java.time.LocalDate): List<SupplierBill>
     suspend fun setBillPaid(tenantId: UUID, id: UUID, paid: BigDecimal)
     suspend fun insertPayment(p: SupplierPayment)
 }
