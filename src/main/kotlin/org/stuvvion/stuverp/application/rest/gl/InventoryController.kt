@@ -71,3 +71,10 @@ class ErpAccessController(private val access: org.stuvvion.stuverp.core.service.
     @DeleteMapping("/grants/{userId}/{role}") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun revoke(@PathVariable userId: UUID, @PathVariable role: org.stuvvion.stuverp.core.model.erp.ErpRole) = access.revoke(userId, role)
 }
+
+@RestController @RequestMapping("/api/v1/analytics")
+class AnalyticsController(private val analytics: org.stuvvion.stuverp.core.service.analytics.AnalyticsService) {
+    @GetMapping("/financial") suspend fun financial(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) from: LocalDate,
+                                                   @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) to: LocalDate) = analytics.financial(from, to)
+    @GetMapping("/inventory") suspend fun inventory() = analytics.inventory()
+}
