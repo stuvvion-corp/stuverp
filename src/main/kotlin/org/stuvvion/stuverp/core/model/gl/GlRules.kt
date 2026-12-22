@@ -82,6 +82,7 @@ object ChartTemplate {
         T("2.1.3.02", "Aportes IESS por pagar", AccountType.LIABILITY), T("2.1.3.03", "Décimo tercer sueldo", AccountType.LIABILITY),
         T("2.1.3.04", "Décimo cuarto sueldo", AccountType.LIABILITY), T("2.1.3.05", "Vacaciones por pagar", AccountType.LIABILITY),
         T("2.1.3.06", "Participación de trabajadores", AccountType.LIABILITY),
+        T("2.1.3.07", "Otros descuentos a empleados por liquidar", AccountType.LIABILITY), T("2.1.3.08", "Fondos de reserva por pagar", AccountType.LIABILITY),
         T("3", "PATRIMONIO", AccountType.EQUITY), T("3.1", "Capital social", AccountType.EQUITY), T("3.2", "Reservas", AccountType.EQUITY),
         T("3.3", "Resultados acumulados", AccountType.EQUITY), T("3.4", "Resultado del ejercicio", AccountType.EQUITY),
         T("4", "INGRESOS", AccountType.REVENUE), T("4.1", "Ventas de bienes", AccountType.REVENUE),
