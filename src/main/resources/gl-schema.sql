@@ -156,3 +156,17 @@ CREATE TABLE IF NOT EXISTS inv_movements (
 );
 CREATE INDEX IF NOT EXISTS ix_inv_mov_item ON inv_movements (tenant_id, item_id, warehouse_id, move_date, number);
 CREATE TABLE IF NOT EXISTS inv_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- =====================================================================
+-- RBAC de los módulos financieros y de inventario (contabilidad, bancos, bodega). El OWNER de Management tiene todo;
+-- el resto solo lo que le dan sus roles. Los permisos de cada rol viven en código (ErpRole).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS erp_role_grants (
+    tenant_id  UUID        NOT NULL,
+    user_id    UUID        NOT NULL,
+    role_code  VARCHAR(30) NOT NULL,
+    granted_by UUID        NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, user_id, role_code)
+);
+CREATE INDEX IF NOT EXISTS ix_erp_grants_user ON erp_role_grants (tenant_id, user_id);

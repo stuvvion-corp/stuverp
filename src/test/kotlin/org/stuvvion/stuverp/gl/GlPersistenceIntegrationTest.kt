@@ -47,6 +47,7 @@ class GlPersistenceIntegrationTest {
     private fun bd(s: String) = BigDecimal(s)
 
     private lateinit var svc: GlService
+    private lateinit var access: org.stuvvion.stuverp.core.service.erp.ErpAccessService
 
     /** Un tenant nuevo por prueba: las pruebas no dependen del orden ni de datos ajenos. */
     @org.junit.jupiter.api.BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
@@ -59,7 +60,9 @@ class GlPersistenceIntegrationTest {
         populator.populate(cf).block(); populator.populate(cf).block() // idempotente: el arranque lo aplica siempre
         db = DatabaseClient.create(cf)
         repo = R2dbcGlAdapter(db)
-        svc = GlService(principal, repo, R2dbcHrAuditAdapter(db), R2dbcHrUnitOfWork(R2dbcTransactionManager(cf)), Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
+        val u = R2dbcHrUnitOfWork(R2dbcTransactionManager(cf)); val au = R2dbcHrAuditAdapter(db)
+        access = org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), au, u)
+        svc = GlService(access, repo, au, u, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
     }
 
     private suspend fun id(code: String) = repo.accountByCode(tenant, code)!!.id
@@ -119,5 +122,21 @@ class GlPersistenceIntegrationTest {
             assertThrows(GlNotFoundException::class.java) { runBlocking { svc.entry(e.id) } }
             assertEquals(1L, repo.nextEntryNumber(principal.principal.tenantId)) // numeración independiente por tenant
         } finally { principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
+    }
+
+    @Test fun `los roles se guardan en la base y habilitan solo lo suyo`() = runBlocking {
+        val bob = UUID.randomUUID()
+        svc.seedChart()
+        access.grant(bob, org.stuvvion.stuverp.core.model.erp.ErpRole.ERP_AUDITOR)
+        assertThrows(GlConflictException::class.java) { runBlocking { access.grant(bob, org.stuvvion.stuverp.core.model.erp.ErpRole.ERP_AUDITOR) } }
+        assertEquals(1, access.list().size)
+        principal.principal = AuthenticatedPrincipal(bob, tenant, "MEMBER")
+        assertTrue(svc.accounts().isNotEmpty())                                  // lectura permitida
+        assertThrows(GlForbiddenException::class.java) { runBlocking { svc.closePeriod(2026, 12) } } // cierre no
+        principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER")
+        access.revoke(bob, org.stuvvion.stuverp.core.model.erp.ErpRole.ERP_AUDITOR)
+        principal.principal = AuthenticatedPrincipal(bob, tenant, "MEMBER")
+        assertThrows(GlForbiddenException::class.java) { runBlocking { svc.accounts() } }
+        Unit
     }
 }

@@ -57,8 +57,9 @@ class BankPersistenceIntegrationTest {
         populator.populate(cf).block(); populator.populate(cf).block()
         db = DatabaseClient.create(cf); glRepo = R2dbcGlAdapter(db); bankRepo = R2dbcBankAdapter(db)
         val audit = R2dbcHrAuditAdapter(db); val uow = R2dbcHrUnitOfWork(R2dbcTransactionManager(cf))
-        gl = GlService(principal, glRepo, audit, uow, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
-        bank = BankService(principal, bankRepo, glRepo, gl, audit, uow)
+        val access = org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), audit, uow)
+        gl = GlService(access, glRepo, audit, uow, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
+        bank = BankService(access, bankRepo, glRepo, gl, audit, uow)
     }
 
     @BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }

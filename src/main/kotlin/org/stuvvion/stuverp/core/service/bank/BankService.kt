@@ -3,11 +3,12 @@ package org.stuvvion.stuverp.core.service.bank
 import org.springframework.stereotype.Service
 import org.stuvvion.stuverp.core.enums.type.AccountType
 import org.stuvvion.stuverp.core.model.bank.*
+import org.stuvvion.stuverp.core.model.erp.ErpPermission
+import org.stuvvion.stuverp.core.service.erp.ErpAccessService
 import org.stuvvion.stuverp.core.model.gl.*
 import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
 import org.stuvvion.stuverp.core.port.output.bank.BankRepositoryPort
 import org.stuvvion.stuverp.core.port.output.gl.GlRepositoryPort
-import org.stuvvion.stuverp.core.port.output.hr.CurrentPrincipalPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import org.stuvvion.stuverp.core.service.gl.GlService
@@ -20,12 +21,12 @@ import java.util.UUID
 data class ImportResult(val imported: Int, val duplicates: Int)
 
 /**
- * Bancos y conciliación sobre el libro mayor. Solo OWNER (fail-closed). Nunca se guarda el número de cuenta completo.
+ * Bancos y conciliación sobre el libro mayor. RBAC por permiso BANK_READ / BANK_WRITE (fail-closed). Nunca se guarda el número de cuenta completo.
  * La conciliación automática es conservadora (1 a 1, mismo importe, fecha cercana, sin ambigüedad); lo dudoso lo decide una persona.
  */
 @Service
 class BankService(
-    private val principals: CurrentPrincipalPort,
+    private val access: ErpAccessService,
     private val repo: BankRepositoryPort,
     private val glRepo: GlRepositoryPort,
     private val gl: GlService,
@@ -34,16 +35,12 @@ class BankService(
 ) {
     private data class Actor(val userId: UUID, val tenantId: UUID)
 
-    private suspend fun actor(): Actor {
-        val p = principals.current()
-        if (!p.managementRole.equals("OWNER", ignoreCase = true)) throw GlForbiddenException("Bancos requiere rol OWNER de la organización")
-        return Actor(p.userId, p.tenantId)
-    }
+    private suspend fun actor(p: ErpPermission): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
     private suspend fun log(a: Actor, action: String, id: UUID, after: Map<String, Any?>) =
         audit.record(HrAuditEvent(UUID.randomUUID(), a.tenantId, a.userId, action, "BANK", id, null, after, Instant.now()))
 
     suspend fun createAccount(name: String, bankName: String, accountNumber: String, currency: String, glAccountCode: String, openingBalance: BigDecimal, openingDate: LocalDate): BankAccount {
-        val a = actor()
+        val a = actor(ErpPermission.BANK_WRITE)
         val n = name.trim(); val b = bankName.trim()
         if (n.isEmpty() || n.length > 150 || b.isEmpty() || b.length > 100) throw GlValidationException("nombre o banco inválido")
         val digits = accountNumber.filter { it.isDigit() }
@@ -62,12 +59,12 @@ class BankService(
         }
     }
 
-    suspend fun accounts() = repo.accounts(actor().tenantId)
+    suspend fun accounts() = repo.accounts(actor(ErpPermission.BANK_READ).tenantId)
 
     private suspend fun owned(a: Actor, id: UUID) = repo.account(a.tenantId, id) ?: throw GlNotFoundException("Cuenta bancaria $id no existe")
 
     suspend fun importCsv(bankAccountId: UUID, csv: String): ImportResult {
-        val a = actor(); val acc = owned(a, bankAccountId)
+        val a = actor(ErpPermission.BANK_WRITE); val acc = owned(a, bankAccountId)
         val parsed = BankRules.parseCsv(csv)
         val lines = parsed.map { StatementLine(UUID.randomUUID(), a.tenantId, acc.id, it.date, it.description, it.reference, it.amount, it.externalId, StatementStatus.UNMATCHED, null) }
         return uow.inTransaction {
@@ -78,13 +75,13 @@ class BankService(
     }
 
     suspend fun lines(bankAccountId: UUID, status: StatementStatus?, limit: Int, offset: Int): List<StatementLine> {
-        val a = actor(); owned(a, bankAccountId)
+        val a = actor(ErpPermission.BANK_READ); owned(a, bankAccountId)
         return repo.lines(a.tenantId, bankAccountId, status, limit.coerceIn(1, 500), offset.coerceAtLeast(0))
     }
 
     suspend fun autoMatch(bankAccountId: UUID, toleranceDays: Long = 5): Int {
         val upTo = LocalDate.of(9999, 12, 31) // todas las pendientes: el filtro por fecha solo aplica a reportes
-        val a = actor(); val acc = owned(a, bankAccountId)
+        val a = actor(ErpPermission.BANK_WRITE); val acc = owned(a, bankAccountId)
         if (toleranceDays !in 0..30) throw GlValidationException("tolerancia de días fuera de rango (0 a 30)")
         return uow.inTransaction {
             val pairs = BankRules.autoMatch(repo.unmatchedLines(a.tenantId, acc.id, upTo), repo.unmatchedBook(a.tenantId, acc.glAccountId, acc.openingDate, upTo), toleranceDays)
@@ -95,7 +92,7 @@ class BankService(
     }
 
     suspend fun match(lineId: UUID, glLineId: UUID) {
-        val a = actor()
+        val a = actor(ErpPermission.BANK_WRITE)
         uow.inTransaction {
             val s = repo.line(a.tenantId, lineId) ?: throw GlNotFoundException("Línea de extracto no existe")
             val acc = owned(a, s.bankAccountId)
@@ -109,7 +106,7 @@ class BankService(
     }
 
     suspend fun unmatch(lineId: UUID) {
-        val a = actor()
+        val a = actor(ErpPermission.BANK_WRITE)
         uow.inTransaction {
             val s = repo.line(a.tenantId, lineId) ?: throw GlNotFoundException("Línea de extracto no existe")
             if (!repo.unmatch(a.tenantId, s.id)) throw GlConflictException("La línea no está conciliada")
@@ -118,7 +115,7 @@ class BankService(
     }
 
     suspend fun ignore(lineId: UUID, note: String) {
-        val a = actor(); val why = note.trim()
+        val a = actor(ErpPermission.BANK_WRITE); val why = note.trim()
         if (why.isEmpty() || why.length > 300) throw GlValidationException("el motivo es obligatorio (máx. 300 caracteres)")
         uow.inTransaction {
             if (!repo.ignore(a.tenantId, lineId, why, a.userId)) throw GlConflictException("La línea no existe o ya no está pendiente")
@@ -128,7 +125,7 @@ class BankService(
 
     /** Asienta un movimiento que solo existe en el banco (comisión, interés) contra [counterCode] y lo concilia, de forma atómica e idempotente. */
     suspend fun postAndMatch(lineId: UUID, counterCode: String, description: String? = null): UUID {
-        val a = actor()
+        val a = actor(ErpPermission.BANK_WRITE)
         return uow.inTransaction {
             val s = repo.line(a.tenantId, lineId) ?: throw GlNotFoundException("Línea de extracto no existe")
             val acc = owned(a, s.bankAccountId)
@@ -147,7 +144,7 @@ class BankService(
     }
 
     suspend fun reconciliation(bankAccountId: UUID, asOf: LocalDate): Reconciliation {
-        val a = actor(); val acc = owned(a, bankAccountId)
+        val a = actor(ErpPermission.BANK_READ); val acc = owned(a, bankAccountId)
         return Reconciliation(asOf, acc.openingBalance + repo.statementBalance(a.tenantId, acc.id, asOf), repo.bookBalance(a.tenantId, acc.glAccountId, asOf),
             repo.unmatchedLines(a.tenantId, acc.id, asOf), repo.unmatchedBook(a.tenantId, acc.glAccountId, acc.openingDate, asOf))
     }

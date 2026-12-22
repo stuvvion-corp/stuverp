@@ -38,7 +38,7 @@ class InventoryTest {
     private val tenant = UUID.randomUUID(); private val user = UUID.randomUUID()
     private val principal = FakePrincipal(AuthenticatedPrincipal(user, tenant, "OWNER"))
     private val repo = InMemoryInventory(); private val audit = InMemoryAudit()
-    private val inv = InventoryService(principal, repo, audit, DirectUnitOfWork)
+    private val inv = InventoryService(erpAccess(principal, InMemoryErpGrants(), audit), repo, audit, DirectUnitOfWork)
     private val d = LocalDate.of(2026, 12, 10)
 
     @Test fun `el costo promedio ponderado se recalcula en cada entrada y la salida usa el promedio`() {

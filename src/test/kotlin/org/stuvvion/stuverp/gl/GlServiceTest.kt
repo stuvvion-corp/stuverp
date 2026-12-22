@@ -19,6 +19,16 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
+class InMemoryErpGrants : org.stuvvion.stuverp.core.port.output.erp.ErpRoleGrantPort {
+    val rows = mutableListOf<org.stuvvion.stuverp.core.model.erp.ErpRoleGrant>()
+    override suspend fun rolesOf(tenantId: UUID, userId: UUID) = rows.filter { it.tenantId == tenantId && it.userId == userId }.map { it.role }.toSet()
+    override suspend fun list(tenantId: UUID) = rows.filter { it.tenantId == tenantId }
+    override suspend fun grant(g: org.stuvvion.stuverp.core.model.erp.ErpRoleGrant) = if (rows.any { it.tenantId == g.tenantId && it.userId == g.userId && it.role == g.role }) false else { rows += g; true }
+    override suspend fun revoke(tenantId: UUID, userId: UUID, role: org.stuvvion.stuverp.core.model.erp.ErpRole) = rows.removeIf { it.tenantId == tenantId && it.userId == userId && it.role == role }
+}
+fun erpAccess(principal: FakePrincipal, grants: InMemoryErpGrants, audit: InMemoryAudit) =
+    org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, grants, audit, DirectUnitOfWork)
+
 class InMemoryGl : GlRepositoryPort {
     val accs = mutableListOf<GlAccount>(); val entries = mutableListOf<JournalEntry>(); val periods = mutableMapOf<Triple<UUID, Int, Int>, PeriodStatus>()
     private var n = 0L
@@ -46,7 +56,8 @@ class GlServiceTest {
     private val principal = FakePrincipal(AuthenticatedPrincipal(user, tenant, "OWNER"))
     private val repo = InMemoryGl(); private val audit = InMemoryAudit()
     private val clock = Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC)
-    private val svc = GlService(principal, repo, audit, DirectUnitOfWork, clock)
+    private val grants = InMemoryErpGrants()
+    private val svc = GlService(erpAccess(principal, grants, audit), repo, audit, DirectUnitOfWork, clock)
     private val d = LocalDate.of(2026, 12, 10)
     private fun bd(s: String) = BigDecimal(s)
 

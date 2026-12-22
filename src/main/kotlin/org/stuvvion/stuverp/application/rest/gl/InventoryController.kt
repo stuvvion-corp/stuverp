@@ -57,3 +57,16 @@ class InventoryController(private val inv: InventoryService) {
     @GetMapping("/items/{id}/kardex")
     suspend fun kardex(@PathVariable id: UUID, @RequestParam(required = false) warehouseId: UUID?, @RequestParam from: LocalDate, @RequestParam to: LocalDate) = inv.kardex(id, warehouseId, from, to)
 }
+
+data class ErpGrantRequest(@field:NotNull val userId: UUID, @field:NotNull val role: org.stuvvion.stuverp.core.model.erp.ErpRole)
+
+/** Administración de roles de contabilidad, bancos e inventario (solo OWNER). */
+@RestController
+@RequestMapping("/api/v1/erp/access")
+class ErpAccessController(private val access: org.stuvvion.stuverp.core.service.erp.ErpAccessService) {
+    @GetMapping("/roles") fun roles() = org.stuvvion.stuverp.core.model.erp.ErpRole.entries.associate { it.name to it.permissions.map { p -> p.name }.sorted() }
+    @GetMapping("/grants") suspend fun grants() = access.list()
+    @PostMapping("/grants") @ResponseStatus(HttpStatus.CREATED) suspend fun grant(@Valid @RequestBody r: ErpGrantRequest) = access.grant(r.userId, r.role)
+    @DeleteMapping("/grants/{userId}/{role}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun revoke(@PathVariable userId: UUID, @PathVariable role: org.stuvvion.stuverp.core.model.erp.ErpRole) = access.revoke(userId, role)
+}

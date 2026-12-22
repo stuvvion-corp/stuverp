@@ -3,10 +3,11 @@ package org.stuvvion.stuverp.core.service.gl
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Service
 import org.stuvvion.stuverp.core.enums.type.AccountType
+import org.stuvvion.stuverp.core.model.erp.ErpPermission
 import org.stuvvion.stuverp.core.model.gl.*
+import org.stuvvion.stuverp.core.service.erp.ErpAccessService
 import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
 import org.stuvvion.stuverp.core.port.output.gl.GlRepositoryPort
-import org.stuvvion.stuverp.core.port.output.hr.CurrentPrincipalPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import java.math.BigDecimal
@@ -22,12 +23,11 @@ data class PostEntryCommand(
 )
 
 /**
- * Libro mayor de partida doble. Solo el OWNER de la organización en Management opera la contabilidad (fail-closed);
- * no hay roles contables propios todavía. Asientos inmutables: se corrigen con reverso. Períodos cerrados no admiten asientos.
+ * Libro mayor de partida doble. RBAC por permiso (ErpAccessService, fail-closed): GL_READ / GL_WRITE / GL_CLOSE. Asientos inmutables: se corrigen con reverso. Períodos cerrados no admiten asientos.
  */
 @Service
 class GlService(
-    private val principals: CurrentPrincipalPort,
+    private val access: ErpAccessService,
     private val repo: GlRepositoryPort,
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
@@ -35,11 +35,7 @@ class GlService(
 ) {
     private data class Actor(val userId: UUID, val tenantId: UUID)
 
-    private suspend fun actor(): Actor {
-        val p = principals.current()
-        if (!p.managementRole.equals("OWNER", ignoreCase = true)) throw GlForbiddenException("La contabilidad requiere rol OWNER de la organización")
-        return Actor(p.userId, p.tenantId)
-    }
+    private suspend fun actor(p: ErpPermission): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
 
     private suspend fun log(a: Actor, action: String, type: String, id: UUID, after: Map<String, Any?>) =
         audit.record(HrAuditEvent(UUID.randomUUID(), a.tenantId, a.userId, action, type, id, null, after, Instant.now(clock)))
@@ -47,7 +43,7 @@ class GlService(
     // ---------------- Plan de cuentas ----------------
 
     suspend fun seedChart(): Int {
-        val a = actor()
+        val a = actor(ErpPermission.GL_WRITE)
         return uow.inTransaction {
             val byCode = HashMap<String, GlAccount>()
             repo.accounts(a.tenantId, true).forEach { byCode[it.code] = it }
@@ -62,10 +58,10 @@ class GlService(
         }
     }
 
-    suspend fun accounts(includeInactive: Boolean = false): List<GlAccount> = repo.accounts(actor().tenantId, includeInactive)
+    suspend fun accounts(includeInactive: Boolean = false): List<GlAccount> = repo.accounts(actor(ErpPermission.GL_READ).tenantId, includeInactive)
 
     suspend fun createAccount(code: String, name: String, type: AccountType, postable: Boolean): GlAccount {
-        val a = actor()
+        val a = actor(ErpPermission.GL_WRITE)
         val c = code.trim()
         val n = name.trim()
         if (n.isEmpty() || n.length > 200) throw GlValidationException("nombre inválido (1 a 200 caracteres)")
@@ -89,7 +85,7 @@ class GlService(
     // ---------------- Asientos ----------------
 
     suspend fun post(cmd: PostEntryCommand): JournalEntry {
-        val a = actor()
+        val a = actor(ErpPermission.GL_WRITE)
         val desc = cmd.description.trim()
         if (desc.isEmpty() || desc.length > 500) throw GlValidationException("descripción inválida (1 a 500 caracteres)")
         val source = cmd.source.trim().uppercase()
@@ -103,7 +99,7 @@ class GlService(
 
     /** Reverso: asiento simétrico que referencia al original; solo una vez por original. */
     suspend fun reverse(id: UUID, date: LocalDate, reason: String): JournalEntry {
-        val a = actor()
+        val a = actor(ErpPermission.GL_WRITE)
         val why = reason.trim()
         if (why.isEmpty() || why.length > 300) throw GlValidationException("el motivo del reverso es obligatorio (máx. 300 caracteres)")
         checkDate(date)
@@ -132,11 +128,11 @@ class GlService(
         return e
     }
 
-    suspend fun entry(id: UUID): JournalEntry = repo.entry(actor().tenantId, id) ?: throw GlNotFoundException("Asiento $id no existe")
+    suspend fun entry(id: UUID): JournalEntry = repo.entry(actor(ErpPermission.GL_READ).tenantId, id) ?: throw GlNotFoundException("Asiento $id no existe")
 
     suspend fun entries(from: LocalDate, to: LocalDate, limit: Int, offset: Int): List<JournalEntry> {
         checkRange(from, to)
-        return repo.entries(actor().tenantId, from, to, limit.coerceIn(1, 200), offset.coerceAtLeast(0))
+        return repo.entries(actor(ErpPermission.GL_READ).tenantId, from, to, limit.coerceIn(1, 200), offset.coerceAtLeast(0))
     }
 
     // ---------------- Períodos ----------------
@@ -145,7 +141,7 @@ class GlService(
     suspend fun reopenPeriod(year: Int, month: Int) = changePeriod(year, month, PeriodStatus.OPEN)
 
     private suspend fun changePeriod(year: Int, month: Int, status: PeriodStatus) {
-        val a = actor()
+        val a = actor(ErpPermission.GL_CLOSE)
         if (year !in 2000..2100 || month !in 1..12) throw GlValidationException("período inválido")
         uow.inTransaction {
             repo.setPeriod(a.tenantId, year, month, status, a.userId)
@@ -156,7 +152,7 @@ class GlService(
     // ---------------- Reportes ----------------
 
     suspend fun trialBalance(from: LocalDate?, to: LocalDate): TrialBalance {
-        val a = actor()
+        val a = actor(ErpPermission.GL_READ)
         if (from != null) checkRange(from, to)
         return GlRules.trialBalance(from, to, repo.accounts(a.tenantId, true), repo.totals(a.tenantId, from, to))
     }
@@ -166,7 +162,7 @@ class GlService(
     suspend fun incomeStatement(from: LocalDate, to: LocalDate): IncomeStatement = GlRules.incomeStatement(from, to, trialBalance(from, to))
 
     suspend fun ledger(code: String, from: LocalDate, to: LocalDate): Pair<GlAccount, List<LedgerLine>> {
-        val a = actor()
+        val a = actor(ErpPermission.GL_READ)
         checkRange(from, to)
         val acc = repo.accountByCode(a.tenantId, code.trim()) ?: throw GlNotFoundException("Cuenta $code no existe")
         return acc to repo.ledger(a.tenantId, acc.id, from, to, 1000)

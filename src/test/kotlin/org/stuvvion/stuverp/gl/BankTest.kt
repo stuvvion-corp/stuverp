@@ -92,9 +92,10 @@ class BankTest {
     private val tenant = UUID.randomUUID(); private val user = UUID.randomUUID()
     private val principal = FakePrincipal(AuthenticatedPrincipal(user, tenant, "OWNER"))
     private val glRepo = InMemoryGl(); private val audit = InMemoryAudit()
-    private val gl = GlService(principal, glRepo, audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
+    private val access = erpAccess(principal, InMemoryErpGrants(), audit)
+    private val gl = GlService(access, glRepo, audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
     private val repo = InMemoryBank(glRepo)
-    private val bank = BankService(principal, repo, glRepo, gl, audit, DirectUnitOfWork)
+    private val bank = BankService(access, repo, glRepo, gl, audit, DirectUnitOfWork)
     private fun glId(code: String) = runBlocking { glRepo.accountByCode(tenant, code)!!.id }
     private suspend fun setup(): BankAccount { gl.seedChart(); return bank.createAccount("Operativa", "Banco Pichincha", "2200123456", "USD", "1.1.1.02", bd("1000.00"), LocalDate.of(2026, 11, 30)) }
     private suspend fun entry(d: String, debitCode: String, creditCode: String, amt: String) =

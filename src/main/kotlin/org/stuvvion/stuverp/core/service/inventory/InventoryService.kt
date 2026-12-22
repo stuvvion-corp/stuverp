@@ -1,10 +1,11 @@
 package org.stuvvion.stuverp.core.service.inventory
 
 import org.springframework.stereotype.Service
+import org.stuvvion.stuverp.core.model.erp.ErpPermission
 import org.stuvvion.stuverp.core.model.gl.*
+import org.stuvvion.stuverp.core.service.erp.ErpAccessService
 import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
 import org.stuvvion.stuverp.core.model.inventory.*
-import org.stuvvion.stuverp.core.port.output.hr.CurrentPrincipalPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import org.stuvvion.stuverp.core.port.output.inventory.InventoryRepositoryPort
@@ -19,21 +20,17 @@ data class Valuation(val lines: List<StockView>, val totalValue: BigDecimal)
 /**
  * Inventario multi-bodega con costo promedio ponderado. Cada movimiento bloquea la fila de stock (FOR UPDATE) dentro de la
  * transacción, así dos salidas concurrentes nunca dejan stock negativo. El kardex es inmutable; las correcciones son ajustes.
- * Solo OWNER por ahora (fail-closed); roles de bodega son un siguiente incremento.
+ * RBAC por permiso INV_READ / INV_WRITE (fail-closed).
  */
 @Service
 class InventoryService(
-    private val principals: CurrentPrincipalPort,
+    private val access: ErpAccessService,
     private val repo: InventoryRepositoryPort,
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
 ) {
     private data class Actor(val userId: UUID, val tenantId: UUID)
-    private suspend fun actor(): Actor {
-        val p = principals.current()
-        if (!p.managementRole.equals("OWNER", ignoreCase = true)) throw GlForbiddenException("Inventario requiere rol OWNER de la organización")
-        return Actor(p.userId, p.tenantId)
-    }
+    private suspend fun actor(p: ErpPermission = ErpPermission.INV_WRITE): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
     private suspend fun log(a: Actor, action: String, id: UUID, after: Map<String, Any?>) =
         audit.record(HrAuditEvent(UUID.randomUUID(), a.tenantId, a.userId, action, "INVENTORY", id, null, after, Instant.now()))
 
@@ -47,7 +44,7 @@ class InventoryService(
             log(a, "INV_WAREHOUSE_CREATED", w.id, mapOf("code" to c)); w
         }
     }
-    suspend fun warehouses() = repo.warehouses(actor().tenantId)
+    suspend fun warehouses() = repo.warehouses(actor(ErpPermission.INV_READ).tenantId)
 
     suspend fun createItem(sku: String, name: String, unit: String, minStock: BigDecimal): InvItem {
         val a = actor(); val s = sku.trim().uppercase(); val n = name.trim(); val u = unit.trim().uppercase()
@@ -59,7 +56,7 @@ class InventoryService(
             log(a, "INV_ITEM_CREATED", i.id, mapOf("sku" to s)); i
         }
     }
-    suspend fun items(includeInactive: Boolean = false) = repo.items(actor().tenantId, includeInactive)
+    suspend fun items(includeInactive: Boolean = false) = repo.items(actor(ErpPermission.INV_READ).tenantId, includeInactive)
 
     // ---------------- Movimientos ----------------
     suspend fun receive(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null): InvMovement {
@@ -136,7 +133,7 @@ class InventoryService(
 
     // ---------------- Consultas ----------------
     suspend fun stock(itemId: UUID? = null, warehouseId: UUID? = null): List<StockView> {
-        val a = actor()
+        val a = actor(ErpPermission.INV_READ)
         val items = repo.items(a.tenantId, true).associateBy { it.id }; val whs = repo.warehouses(a.tenantId).associateBy { it.id }
         return repo.stock(a.tenantId, itemId, warehouseId).mapNotNull { r ->
             val i = items[r.itemId] ?: return@mapNotNull null; val w = whs[r.warehouseId] ?: return@mapNotNull null
@@ -147,7 +144,7 @@ class InventoryService(
     suspend fun valuation(): Valuation = stock().let { l -> Valuation(l, l.fold(BigDecimal.ZERO) { s, v -> s + v.value }) }
 
     suspend fun kardex(itemId: UUID, warehouseId: UUID?, from: LocalDate, to: LocalDate): List<InvMovement> {
-        val a = actor()
+        val a = actor(ErpPermission.INV_READ)
         if (to.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 3700) throw GlValidationException("rango de fechas inválido")
         repo.item(a.tenantId, itemId) ?: throw GlNotFoundException("Ítem no existe")
         return repo.kardex(a.tenantId, itemId, warehouseId, from, to, 1000)

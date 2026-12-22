@@ -49,7 +49,8 @@ class InventoryPersistenceIntegrationTest {
         val populator = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
         populator.populate(cf).block(); populator.populate(cf).block()
         db = DatabaseClient.create(cf)
-        inv = InventoryService(principal, R2dbcInventoryAdapter(db), R2dbcHrAuditAdapter(db), R2dbcHrUnitOfWork(R2dbcTransactionManager(cf)))
+        val au = R2dbcHrAuditAdapter(db); val u = R2dbcHrUnitOfWork(R2dbcTransactionManager(cf))
+        inv = InventoryService(org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), au, u), R2dbcInventoryAdapter(db), au, u)
     }
     @BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
 
