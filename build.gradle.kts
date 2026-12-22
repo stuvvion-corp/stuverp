@@ -144,3 +144,9 @@ tasks.asciidoctor {
 tasks.named("processTestAot") {
     enabled = providers.gradleProperty("aotTests").isPresent
 }
+
+// Igual en el código principal: AOT levanta el contexto y exige las variables de producción, que no existen al construir la
+// imagen. El JAR se ejecuta en JVM sin -Dspring.aot.enabled, así que ese resultado no se usaba. Activar con -Paot (nativa).
+tasks.named("processAot") {
+    enabled = providers.gradleProperty("aot").isPresent
+}

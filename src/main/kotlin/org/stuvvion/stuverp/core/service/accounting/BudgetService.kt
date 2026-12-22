@@ -6,7 +6,7 @@ import org.stuvvion.stuverp.core.port.input.accounting.ManageBudgetUseCase
 import org.stuvvion.stuverp.core.port.output.accounting.BudgetRepositoryPort
 import java.util.*
 
-@Service
+@Service("accountingBudgetService") // core.service.budget.BudgetService ya usa el nombre por defecto
 class BudgetService(
     private val budgetRepo: BudgetRepositoryPort
 ) : ManageBudgetUseCase {
