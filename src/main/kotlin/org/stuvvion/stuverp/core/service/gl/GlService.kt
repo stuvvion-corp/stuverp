@@ -97,6 +97,19 @@ class GlService(
         return uow.inTransaction { insertEntry(a, cmd.date, desc, source, ref, null, cmd.lines) }
     }
 
+    /**
+     * Contabilización automática desde otro módulo (inventario, facturación, nómina), dentro de la transacción del llamador.
+     * No requiere GL_WRITE (el operador de bodega no es contador) pero sí un usuario autenticado del tenant; idempotente por source/sourceRef.
+     * No está expuesta por REST. Devuelve null si el plan de cuentas aún no existe o falta alguna cuenta (contabilidad no habilitada).
+     */
+    suspend fun postAutomatic(date: LocalDate, description: String, source: String, sourceRef: String, lines: List<Pair<String, Pair<BigDecimal, BigDecimal>>>): JournalEntry? {
+        val a = access.currentActor().let { Actor(it.userId, it.tenantId) }
+        val accounts = lines.map { repo.accountByCode(a.tenantId, it.first) ?: return null }
+        val jl = lines.mapIndexed { i, l -> JournalLine(accounts[i].id, l.second.first, l.second.second) }
+        GlRules.validateLines(jl)
+        return insertEntry(a, date, description.take(500), source, sourceRef, null, jl)
+    }
+
     /** Reverso: asiento simétrico que referencia al original; solo una vez por original. */
     suspend fun reverse(id: UUID, date: LocalDate, reason: String): JournalEntry {
         val a = actor(ErpPermission.GL_WRITE)

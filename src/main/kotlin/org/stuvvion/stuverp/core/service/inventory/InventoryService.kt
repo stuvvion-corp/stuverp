@@ -9,10 +9,13 @@ import org.stuvvion.stuverp.core.model.inventory.*
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import org.stuvvion.stuverp.core.port.output.inventory.InventoryRepositoryPort
+import org.stuvvion.stuverp.core.service.gl.GlService
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+
+private const val INVENTORY = "1.1.4.01"
 
 data class StockView(val item: InvItem, val warehouse: InvWarehouse, val quantity: BigDecimal, val avgCost: BigDecimal, val value: BigDecimal, val belowMinimum: Boolean)
 data class Valuation(val lines: List<StockView>, val totalValue: BigDecimal)
@@ -28,6 +31,7 @@ class InventoryService(
     private val repo: InventoryRepositoryPort,
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
+    private val gl: GlService,
 ) {
     private data class Actor(val userId: UUID, val tenantId: UUID)
     private suspend fun actor(p: ErpPermission = ErpPermission.INV_WRITE): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
@@ -59,9 +63,10 @@ class InventoryService(
     suspend fun items(includeInactive: Boolean = false) = repo.items(actor(ErpPermission.INV_READ).tenantId, includeInactive)
 
     // ---------------- Movimientos ----------------
-    suspend fun receive(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null): InvMovement {
+    suspend fun receive(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, offsetAccountCode: String? = null): InvMovement {
         InvRules.requireQty(qty); InvRules.requireCost(unitCost)
-        return move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, reference, source, sourceRef, null)
+        offsetAccountCode?.let { if (!Regex("^[0-9.]{1,20}$").matches(it)) throw GlValidationException("cuenta contrapartida inválida") }
+        return move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, reference, source, sourceRef, null, offset = offsetAccountCode)
     }
 
     suspend fun issue(itemId: UUID, warehouseId: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null): InvMovement {
@@ -103,18 +108,18 @@ class InventoryService(
     }
 
     private suspend fun move(type: MovementType, itemId: UUID, whId: UUID, qty: BigDecimal, unitCost: BigDecimal?, date: LocalDate, reference: String?, source: String,
-                             sourceRef: String?, transferId: UUID?, actor: Actor? = null): InvMovement {
+                             sourceRef: String?, transferId: UUID?, actor: Actor? = null, offset: String? = null): InvMovement {
         val a = actor ?: actor()
         val src = source.trim().uppercase().also { if (!Regex("^[A-Z0-9_]{1,30}$").matches(it)) throw GlValidationException("origen inválido") }
         val ref = reference?.trim()?.takeIf { it.isNotEmpty() }?.also { if (it.length > 100) throw GlValidationException("referencia demasiado larga") }
         val sref = sourceRef?.trim()?.takeIf { it.isNotEmpty() }?.also { if (it.length > 100) throw GlValidationException("referencia de origen demasiado larga") }
         if (date.year < 2000 || date.isAfter(LocalDate.now().plusDays(31))) throw GlValidationException("fecha fuera de rango")
-        return if (actor != null) apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId)
-        else uow.inTransaction { apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId) }
+        return if (actor != null) apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset)
+        else uow.inTransaction { apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset) }
     }
 
     private suspend fun apply(a: Actor, type: MovementType, itemId: UUID, whId: UUID, rawQty: BigDecimal, rawCost: BigDecimal?, date: LocalDate, ref: String?, src: String,
-                              sref: String?, transferId: UUID?): InvMovement {
+                              sref: String?, transferId: UUID?, offset: String? = null): InvMovement {
         val qty = rawQty.setScale(3); val unitCost = rawCost?.setScale(4) // escala fija: la BD y los reportes ven siempre 3 y 4 decimales
         if (sref != null) repo.movementBySource(a.tenantId, src, sref)?.let { return it } // idempotente
         val item = repo.item(a.tenantId, itemId) ?: throw GlNotFoundException("Ítem no existe")
@@ -127,8 +132,27 @@ class InventoryService(
         val m = InvMovement(UUID.randomUUID(), a.tenantId, repo.nextMovementNumber(a.tenantId), itemId, whId, type, signed, cost, InvRules.value(signed, cost), date, ref, src, sref, transferId, a.userId, Instant.now())
         repo.saveStock(a.tenantId, next)
         repo.insertMovement(m)
+        postToLedger(m, item, offset)
         log(a, "INV_${type.name}", m.id, mapOf("number" to m.number, "item" to item.sku, "qty" to signed.toPlainString()))
         return m
+    }
+
+    /**
+     * Asiento automático por movimiento (mismo commit que el kardex; idempotente por movimiento). Traslados no generan asiento (el valor se conserva).
+     * Recepción: Dr 1.1.4.01 Inventario / Cr contrapartida (default 2.1.1.01 Proveedores). Salida: Dr 5.1 Costo de ventas / Cr 1.1.4.01.
+     * Ajuste: contra 5.2.6 (faltante = gasto, sobrante = crédito). Si el plan de cuentas no existe, no se contabiliza.
+     */
+    private suspend fun postToLedger(m: InvMovement, item: InvItem, offset: String?) {
+        val v = m.totalCost.abs(); if (v.signum() == 0) return
+        val z = BigDecimal.ZERO
+        val (dr, cr) = when (m.type) {
+            MovementType.RECEIPT -> INVENTORY to (offset ?: "2.1.1.01")
+            MovementType.ISSUE -> "5.1" to INVENTORY
+            MovementType.ADJUST_IN -> INVENTORY to "5.2.6"
+            MovementType.ADJUST_OUT -> "5.2.6" to INVENTORY
+            else -> return
+        }
+        gl.postAutomatic(m.date, "Inventario ${m.type} #${m.number} ${item.sku}", "INV", m.id.toString(), listOf(dr to (v to z), cr to (z to v)))
     }
 
     // ---------------- Consultas ----------------

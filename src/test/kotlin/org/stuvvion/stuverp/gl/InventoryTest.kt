@@ -38,7 +38,48 @@ class InventoryTest {
     private val tenant = UUID.randomUUID(); private val user = UUID.randomUUID()
     private val principal = FakePrincipal(AuthenticatedPrincipal(user, tenant, "OWNER"))
     private val repo = InMemoryInventory(); private val audit = InMemoryAudit()
-    private val inv = InventoryService(erpAccess(principal, InMemoryErpGrants(), audit), repo, audit, DirectUnitOfWork)
+    private val access = erpAccess(principal, InMemoryErpGrants(), audit)
+    private val glRepo = InMemoryGl()
+    private val gl = org.stuvvion.stuverp.core.service.gl.GlService(access, glRepo, audit, DirectUnitOfWork, java.time.Clock.fixed(java.time.Instant.parse("2026-12-22T15:00:00Z"), java.time.ZoneOffset.UTC))
+    private val inv = InventoryService(access, repo, audit, DirectUnitOfWork, gl)
+
+    @Test fun `sin plan de cuentas el kardex funciona sin asientos`() = runBlocking {
+        val w = inv.createWarehouse("A", "Principal"); val i = inv.createItem("X1", "x", "UN", BigDecimal.ZERO)
+        inv.receive(i.id, w.id, bd("10"), bd("5"), LocalDate.of(2026, 12, 10), sourceRef = "r0")
+        assertTrue(glRepo.entries.isEmpty()); assertEquals(1, repo.movs.size)
+        Unit
+    }
+
+    @Test fun `con plan de cuentas cada movimiento genera su asiento y el auxiliar cuadra con el mayor`() = runBlocking {
+        gl.seedChart()
+        val w = inv.createWarehouse("A", "Principal"); val i = inv.createItem("X1", "x", "UN", BigDecimal.ZERO); val d = LocalDate.of(2026, 12, 10)
+        inv.receive(i.id, w.id, bd("10"), bd("7"), d, sourceRef = "r1")      // Dr inventario 70 / Cr proveedores
+        inv.receive(i.id, w.id, bd("10"), bd("7"), d, sourceRef = "r1")      // idempotente: no duplica kardex ni asiento
+        inv.issue(i.id, w.id, bd("4"), d, sourceRef = "i1")                  // Dr costo 28 / Cr inventario
+        inv.adjustToCount(i.id, w.id, bd("5"), d, "conteo")                  // faltante 1 => Dr 5.2.6 7 / Cr inventario
+        assertEquals(3, glRepo.entries.size)
+        val tb = gl.trialBalance(null, d); assertTrue(tb.balanced)
+        fun bal(code: String) = tb.rows.first { it.code == code }.let { it.debit - it.credit }
+        assertEquals(0, bd("35").compareTo(bal("1.1.4.01")))
+        assertEquals(0, bd("28").compareTo(bal("5.1")))
+        assertEquals(0, bd("7").compareTo(bal("5.2.6")))
+        assertEquals(0, bd("-70").compareTo(bal("2.1.1.01")))
+        assertEquals(0, inv.valuation().totalValue.compareTo(bal("1.1.4.01")))
+        Unit
+    }
+
+    @Test fun `un bodeguero sin GL_WRITE puede mover inventario y se contabiliza igual`() = runBlocking {
+        val grants = InMemoryErpGrants(); val ac = erpAccess(principal, grants, audit)
+        val g = org.stuvvion.stuverp.core.service.gl.GlService(ac, glRepo, audit, DirectUnitOfWork, java.time.Clock.fixed(java.time.Instant.parse("2026-12-22T15:00:00Z"), java.time.ZoneOffset.UTC))
+        val iv = InventoryService(ac, repo, audit, DirectUnitOfWork, g)
+        g.seedChart(); val w = iv.createWarehouse("B", "Sec"); val i = iv.createItem("Y1", "y", "UN", BigDecimal.ZERO)
+        val bob = UUID.randomUUID(); ac.grant(bob, org.stuvvion.stuverp.core.model.erp.ErpRole.WAREHOUSE_MANAGER)
+        principal.principal = AuthenticatedPrincipal(bob, tenant, "MEMBER")
+        iv.receive(i.id, w.id, bd("2"), bd("3"), LocalDate.of(2026, 12, 10), sourceRef = "b1")
+        assertEquals(1, glRepo.entries.size)
+        assertThrows(GlForbiddenException::class.java) { runBlocking { g.accounts() } }
+        Unit
+    }
     private val d = LocalDate.of(2026, 12, 10)
 
     @Test fun `el costo promedio ponderado se recalcula en cada entrada y la salida usa el promedio`() {

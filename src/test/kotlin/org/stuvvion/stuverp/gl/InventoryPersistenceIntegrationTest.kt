@@ -50,7 +50,8 @@ class InventoryPersistenceIntegrationTest {
         populator.populate(cf).block(); populator.populate(cf).block()
         db = DatabaseClient.create(cf)
         val au = R2dbcHrAuditAdapter(db); val u = R2dbcHrUnitOfWork(R2dbcTransactionManager(cf))
-        inv = InventoryService(org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), au, u), R2dbcInventoryAdapter(db), au, u)
+        inv = InventoryService(org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), au, u), R2dbcInventoryAdapter(db), au, u,
+            org.stuvvion.stuverp.core.service.gl.GlService(org.stuvvion.stuverp.core.service.erp.ErpAccessService(principal, org.stuvvion.stuverp.infrastructure.persistence.erp.R2dbcErpRoleGrantAdapter(db), au, u), org.stuvvion.stuverp.infrastructure.persistence.gl.R2dbcGlAdapter(db), au, u, java.time.Clock.systemUTC()))
     }
     @BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
 

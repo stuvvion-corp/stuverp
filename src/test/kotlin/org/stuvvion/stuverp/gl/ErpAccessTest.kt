@@ -27,7 +27,7 @@ class ErpAccessTest {
     private val access = erpAccess(principal, grants, audit)
     private val glRepo = InMemoryGl()
     private val gl = GlService(access, glRepo, audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
-    private val inv = InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork)
+    private val inv = InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl)
     private fun asBob() { principal.principal = AuthenticatedPrincipal(bob, tenant, "MEMBER") }
     private fun asOwner() { principal.principal = AuthenticatedPrincipal(owner, tenant, "OWNER") }
 
