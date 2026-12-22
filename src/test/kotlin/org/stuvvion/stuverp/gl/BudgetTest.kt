@@ -109,4 +109,12 @@ class BudgetTest {
         assertThrows(GlForbiddenException::class.java) { runBlocking { bud.create("Z", 2026, listOf(BudgetLine("4.1", 1, bd("1")))) } }
         asOwner(); Unit
     }
+
+    @Test fun `myAccess devuelve los permisos efectivos y nada sin rol`() = runBlocking {
+        assertTrue(access.myAccess().owner); assertTrue(access.myAccess().permissions.contains("BUD_APPROVE"))
+        access.grant(ana, ErpRole.ACCOUNTANT); asUser(ana)
+        val m = access.myAccess(); assertFalse(m.owner); assertEquals(listOf("ACCOUNTANT"), m.roles); assertTrue("BUD_WRITE" in m.permissions); assertFalse("BUD_APPROVE" in m.permissions)
+        asUser(bob); assertTrue(access.myAccess().permissions.isEmpty())
+        asOwner(); Unit
+    }
 }
