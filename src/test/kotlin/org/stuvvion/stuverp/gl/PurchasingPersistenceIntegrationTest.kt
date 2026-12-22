@@ -81,6 +81,7 @@ class PurchasingPersistenceIntegrationTest {
         val b = pur.registerBill(s.id, po.id, "F-1", d, bd("52"), bd("7.80"))
         pur.pay(b.id, bd("59.80"), d)
         assertTrue(pur.bills(true).isEmpty())
+        assertEquals(1, pur.billsBetween(d, d).size); assertTrue(pur.billsBetween(d.plusDays(1), d.plusDays(5)).isEmpty())
         val tb = gl.trialBalance(null, d.plusDays(1)); assertTrue(tb.balanced)
         fun bal(c: String) = tb.rows.first { it.code == c }.let { it.debit - it.credit }
         assertEquals(0, bd("50").compareTo(bal("1.1.4.01"))); assertEquals(0, bd("2").compareTo(bal("5.1")))

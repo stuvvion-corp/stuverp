@@ -46,6 +46,8 @@ class R2dbcReceivablesAdapter(@Qualifier("writeDatabaseClient") private val db: 
     override suspend fun invoices(tenantId: UUID, customerId: UUID?, openOnly: Boolean) =
         db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND (CAST(:c AS UUID) IS NULL OR customer_id = :c) AND (NOT :o OR paid < subtotal + tax) ORDER BY due_date, number LIMIT 1000")
             .bind("t", tenantId).bind("o", openOnly).let { if (customerId == null) it.bindNull("c", UUID::class.java) else it.bind("c", customerId) }.map(::toInvoice).flow().toList()
+    override suspend fun invoicesBetween(tenantId: UUID, from: LocalDate, to: LocalDate) =
+        db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND issue_date BETWEEN :f AND :to ORDER BY issue_date, number").bind("t", tenantId).bind("f", from).bind("to", to).map(::toInvoice).flow().toList()
     override suspend fun outstandingOf(tenantId: UUID, customerId: UUID): BigDecimal =
         db.sql("SELECT COALESCE(SUM(subtotal + tax - paid), 0) AS s FROM ar_invoices WHERE tenant_id = :t AND customer_id = :c").bind("t", tenantId).bind("c", customerId)
             .map { r -> r.get("s", BigDecimal::class.java)!! }.awaitOneOrNull()!!
