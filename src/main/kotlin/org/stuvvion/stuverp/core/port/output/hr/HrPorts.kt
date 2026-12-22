@@ -559,3 +559,8 @@ interface HrOnboardingRepositoryPort {
     /** Tareas abiertas vencidas de planes activos. */
     suspend fun overdueTasks(tenantId: UUID, before: LocalDate): List<OnboardingTask>
 }
+
+/** Resuelve el tenant del portal público a partir del subdominio publicado (solo organizaciones activas). */
+interface HrPortalTenantPort {
+    suspend fun tenantIdBySubdomain(subdomain: String): UUID?
+}

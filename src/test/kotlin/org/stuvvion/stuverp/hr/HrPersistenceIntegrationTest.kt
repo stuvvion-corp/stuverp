@@ -899,4 +899,14 @@ class HrPersistenceIntegrationTest {
         assertNull(ob.activePlan(t, emp)); assertEquals(1, ob.plansByEmployee(t, emp).size)
         assertTrue(ob.plans(UUID.randomUUID(), null).isEmpty())
     }
+
+    @Test
+    fun `portal - tenant por subdominio solo si esta activo`() = runTest {
+        val a = UUID.randomUUID(); val b = UUID.randomUUID()
+        db.sql("INSERT INTO tenants (id, name, subdomain, database_name, is_active) VALUES (:id, 'A', 'acme-portal', 'shared', TRUE)").bind("id", a).fetch().rowsUpdated().awaitSingleOrNull()
+        db.sql("INSERT INTO tenants (id, name, subdomain, database_name, is_active) VALUES (:id, 'B', 'inactiva-portal', 'shared', FALSE)").bind("id", b).fetch().rowsUpdated().awaitSingleOrNull()
+        val port = R2dbcHrPortalTenantAdapter(db)
+        assertEquals(a, port.tenantIdBySubdomain("ACME-portal"))
+        assertNull(port.tenantIdBySubdomain("inactiva-portal")); assertNull(port.tenantIdBySubdomain("no-existe"))
+    }
 }

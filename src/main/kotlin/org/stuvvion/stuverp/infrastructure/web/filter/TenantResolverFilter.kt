@@ -23,7 +23,7 @@ import java.util.UUID
 @Order(Ordered.LOWEST_PRECEDENCE - 10) // después de la autenticación
 class TenantResolverFilter : WebFilter {
 
-    private val exempt = listOf("/actuator", "/openapi")
+    private val exempt = listOf("/actuator", "/openapi", "/api/v1/public/jobs")
 
     override fun filter(exchange: ServerWebExchange, chain: WebFilterChain): Mono<Void> {
         val path = exchange.request.path.value()

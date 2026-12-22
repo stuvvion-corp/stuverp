@@ -196,4 +196,33 @@ class RecruitmentServiceTest {
         assertTrue(service.searchCandidates(null, 50, 0).none { it.id == ana.id })
         assertTrue(audit.events.none { it.after.toString().contains("1710034065") && it.action == "CANDIDATE_ANONYMIZED" })
     }
+
+    @Test
+    fun `portal publico - solo vacantes publicadas, consentimiento, reutiliza candidato sin alterarlo y respuesta uniforme`() = runTest {
+        val v = openVacancy()
+        val listed = service.portalVacancies(tenant)
+        assertEquals(listOf(v.id), listed.map { it.id })
+        assertTrue(service.portalVacancies(UUID.randomUUID()).isEmpty())
+        val cmd = cand("1710034065", "Ana")
+        assertThrows<HrValidationException> { service.portalApply(tenant, v.id, cmd, consent.copy(accepted = false), null) }
+        assertThrows<org.stuvvion.stuverp.core.model.hr.HrNotFoundException> { service.portalApply(UUID.randomUUID(), v.id, cmd, consent, null) }
+        val r1 = service.portalApply(tenant, v.id, cmd, consent, UploadedFile("cv.pdf", "application/pdf", PDF_BYTES))
+        assertEquals(v.title, r1.vacancyTitle)
+        assertThrows<HrValidationException> { service.portalApply(tenant, v.id, cand("0912345675", "Luis"), consent, UploadedFile("x.exe", "application/x-msdownload", byteArrayOf(1))) }
+        actAs(HrRole.HR_MANAGER)
+        val ana = service.searchCandidates("Ana", 10, 0).single()
+        assertEquals("PORTAL", ana.source)
+        assertEquals(1, service.documents(ana.id).size)
+        assertEquals(1, service.applications(v.id).size)
+        // Repetir: respuesta uniforme, sin duplicar postulación, candidato ni archivos, y sin modificar los datos del existente.
+        service.portalApply(tenant, v.id, cmd.copy(firstName = "Otro", summary = "cambio"), consent, UploadedFile("cv2.pdf", "application/pdf", PDF_BYTES))
+        assertEquals(1, service.applications(v.id).size)
+        assertEquals("Ana", service.candidate(ana.id).firstName)
+        assertEquals(1, service.documents(ana.id).size)
+        assertTrue(audit.events.any { it.action == "APPLICATION_CREATED" && it.actorId == RecruitmentService.PORTAL_USER })
+        // Vacante cerrada o no publicada deja de ser visible y de aceptar postulaciones.
+        service.vacancies(null).first().let { service.updateVacancy(it.id, it.version, VacancyCommand(it.title, it.description, it.requirements, it.openings, null, false), VacancyStatus.OPEN) }
+        assertTrue(service.portalVacancies(tenant).isEmpty())
+        assertThrows<org.stuvvion.stuverp.core.model.hr.HrNotFoundException> { service.portalApply(tenant, v.id, cand("0912345675", "Luis"), consent, null) }
+    }
 }
