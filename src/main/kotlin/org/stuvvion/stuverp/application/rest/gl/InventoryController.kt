@@ -183,3 +183,13 @@ class BudgetController(private val svc: org.stuvvion.stuverp.core.service.budget
     @GetMapping("/cash-flow") suspend fun cashFlow(@RequestParam from: String, @RequestParam(defaultValue = "6") months: Int) =
         svc.cashFlow(runCatching { java.time.YearMonth.parse(from) }.getOrElse { throw org.stuvvion.stuverp.core.model.gl.GlValidationException("from debe ser AAAA-MM") }, months)
 }
+
+// ---------------- Carga automática de facturas de compra (XML del SRI) ----------------
+data class IntakeXmlRequest(@field:NotBlank @field:Size(max = 2_000_000) val xml: String)
+data class IntakeImportRequest(@field:NotBlank @field:Size(max = 2_000_000) val xml: String, @field:NotBlank @field:Pattern(regexp = "^[0-9.]{1,20}$") val expenseAccountCode: String)
+
+@RestController @RequestMapping("/api/v1/intake/purchases")
+class PurchaseIntakeController(private val svc: org.stuvvion.stuverp.core.service.intake.PurchaseIntakeService) {
+    @PostMapping("/preview") suspend fun preview(@Valid @RequestBody r: IntakeXmlRequest) = svc.preview(r.xml)
+    @PostMapping("/import") suspend fun import(@Valid @RequestBody r: IntakeImportRequest) = svc.importBill(r.xml, r.expenseAccountCode)
+}
