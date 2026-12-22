@@ -66,6 +66,7 @@ data class ErpGrantRequest(@field:NotNull val userId: UUID, @field:NotNull val r
 @RequestMapping("/api/v1/erp/access")
 class ErpAccessController(private val access: org.stuvvion.stuverp.core.service.erp.ErpAccessService) {
     @GetMapping("/roles") fun roles() = org.stuvvion.stuverp.core.model.erp.ErpRole.entries.associate { it.name to it.permissions.map { p -> p.name }.sorted() }
+    @GetMapping("/me") suspend fun me() = access.myAccess()
     @GetMapping("/grants") suspend fun grants() = access.list()
     @PostMapping("/grants") @ResponseStatus(HttpStatus.CREATED) suspend fun grant(@Valid @RequestBody r: ErpGrantRequest) = access.grant(r.userId, r.role)
     @DeleteMapping("/grants/{userId}/{role}") @ResponseStatus(HttpStatus.NO_CONTENT)

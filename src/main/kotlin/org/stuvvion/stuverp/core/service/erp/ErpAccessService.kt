@@ -30,6 +30,13 @@ class ErpAccessService(
         return ErpActor(p.userId, p.tenantId, if (owner) emptySet() else grants.rolesOf(p.tenantId, p.userId), owner)
     }
 
+    /** Permisos efectivos de la persona autenticada (el OWNER tiene todos). Solo orienta a la interfaz: cada operación vuelve a validarse. */
+    suspend fun myAccess(): MyErpAccess {
+        val a = currentActor()
+        val perms = if (a.isOwner) ErpPermission.entries.toSet() else a.roles.flatMap { it.permissions }.toSet()
+        return MyErpAccess(a.userId, a.tenantId, a.isOwner, a.roles.map { it.name }.sorted(), perms.map { it.name }.sorted())
+    }
+
     suspend fun require(permission: ErpPermission): ErpActor {
         val a = currentActor()
         if (!a.can(permission)) throw GlForbiddenException("Permiso requerido: $permission")
@@ -57,3 +64,5 @@ class ErpAccessService(
         }
     }
 }
+
+data class MyErpAccess(val userId: java.util.UUID, val tenantId: java.util.UUID, val owner: Boolean, val roles: List<String>, val permissions: List<String>)
