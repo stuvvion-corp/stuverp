@@ -163,3 +163,22 @@ class PayrollAccountingController(private val svc: org.stuvvion.stuverp.core.ser
     /** Asienta en el mayor un rol aprobado. Reintentar devuelve el mismo asiento. */
     @PostMapping("/runs/{runId}/post") suspend fun post(@PathVariable runId: UUID) = svc.post(runId)
 }
+
+// ---------------- Presupuestos y flujo de caja ----------------
+data class BudgetLineRequest(@field:NotBlank @field:Pattern(regexp = "^[0-9.]{1,20}$") val accountCode: String, @field:Min(1) @field:Max(12) val month: Int,
+    @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 12, fraction = 2) val amount: BigDecimal)
+data class BudgetRequest(@field:NotBlank @field:Size(max = 150) val name: String, @field:Min(2000) @field:Max(2100) val year: Int, @field:NotEmpty @field:Size(max = 5000) val lines: List<@Valid BudgetLineRequest>)
+data class BudgetLinesRequest(@field:NotEmpty @field:Size(max = 5000) val lines: List<@Valid BudgetLineRequest>)
+
+@RestController @RequestMapping("/api/v1/budgets")
+class BudgetController(private val svc: org.stuvvion.stuverp.core.service.budget.BudgetService) {
+    private fun lines(l: List<BudgetLineRequest>) = l.map { org.stuvvion.stuverp.core.model.budget.BudgetLine(it.accountCode, it.month, it.amount) }
+    @PostMapping @ResponseStatus(HttpStatus.CREATED) suspend fun create(@Valid @RequestBody r: BudgetRequest) = svc.create(r.name, r.year, lines(r.lines))
+    @GetMapping suspend fun list(@RequestParam(required = false) year: Int?) = svc.budgets(year)
+    @GetMapping("/{id}/lines") suspend fun lines(@PathVariable id: UUID) = svc.lines(id)
+    @PutMapping("/{id}/lines") suspend fun update(@PathVariable id: UUID, @Valid @RequestBody r: BudgetLinesRequest) = svc.updateLines(id, lines(r.lines))
+    @PostMapping("/{id}/approve") suspend fun approve(@PathVariable id: UUID) = svc.approve(id)
+    @GetMapping("/{id}/execution") suspend fun execution(@PathVariable id: UUID, @RequestParam month: Int) = svc.execution(id, month)
+    @GetMapping("/cash-flow") suspend fun cashFlow(@RequestParam from: String, @RequestParam(defaultValue = "6") months: Int) =
+        svc.cashFlow(runCatching { java.time.YearMonth.parse(from) }.getOrElse { throw org.stuvvion.stuverp.core.model.gl.GlValidationException("from debe ser AAAA-MM") }, months)
+}

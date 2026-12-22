@@ -311,3 +311,26 @@ CREATE TABLE IF NOT EXISTS fa_depreciations (
     amount   NUMERIC(18,2) NOT NULL CHECK (amount > 0),
     PRIMARY KEY (asset_id, period)                             -- una depreciación por activo y mes: la corrida es idempotente
 );
+
+-- =====================================================================
+-- Presupuestos. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS bud_budgets (
+    id          UUID         PRIMARY KEY,
+    tenant_id   UUID         NOT NULL,
+    name        VARCHAR(150) NOT NULL,
+    fiscal_year INT          NOT NULL CHECK (fiscal_year BETWEEN 2000 AND 2100),
+    status      VARCHAR(10)  NOT NULL CHECK (status IN ('DRAFT','APPROVED')),
+    created_by  UUID         NOT NULL,
+    approved_by UUID,
+    CONSTRAINT ux_bud_budget UNIQUE (tenant_id, fiscal_year, name),
+    CONSTRAINT ck_bud_approval CHECK (approved_by IS NULL OR approved_by <> created_by),
+    CONSTRAINT ck_bud_status CHECK ((status = 'APPROVED') = (approved_by IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS bud_lines (
+    budget_id    UUID          NOT NULL REFERENCES bud_budgets (id),
+    account_code VARCHAR(20)   NOT NULL,
+    month        INT           NOT NULL CHECK (month BETWEEN 1 AND 12),
+    amount       NUMERIC(18,2) NOT NULL CHECK (amount >= 0),
+    PRIMARY KEY (budget_id, account_code, month)
+);
