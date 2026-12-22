@@ -84,9 +84,8 @@ class OperationsController(
     suspend fun listPurchaseOrders(): ResponseEntity<List<PurchaseOrder>> =
         ResponseEntity.ok(procurementUseCase.listPurchaseOrders(currentTenantId()))
 
+    /** Retirado: solo cambiaba un estado sin mover inventario ni contabilidad. La recepción real es POST /api/v1/purchasing/orders/{id}/receipts. */
     @PostMapping("/procurement/orders/{id}/receive")
-    suspend fun receivePO(@PathVariable id: UUID): ResponseEntity<OperationStatusResponse> {
-        val success = procurementUseCase.receivePO(id, currentTenantId())
-        return ResponseEntity.ok(OperationStatusResponse(success, if (success) "Purchase order received" else "Could not receive purchase order"))
-    }
+    suspend fun receivePO(@PathVariable id: UUID): ResponseEntity<OperationStatusResponse> =
+        ResponseEntity.status(410).body(OperationStatusResponse(false, "Endpoint retirado: use POST /api/v1/purchasing/orders/{id}/receipts"))
 }

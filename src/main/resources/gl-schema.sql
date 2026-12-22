@@ -170,3 +170,73 @@ CREATE TABLE IF NOT EXISTS erp_role_grants (
     PRIMARY KEY (tenant_id, user_id, role_code)
 );
 CREATE INDEX IF NOT EXISTS ix_erp_grants_user ON erp_role_grants (tenant_id, user_id);
+
+-- =====================================================================
+-- Compras y cuentas por pagar. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS pur_suppliers (
+    id           UUID         PRIMARY KEY,
+    tenant_id    UUID         NOT NULL,
+    ruc          VARCHAR(13)  NOT NULL CHECK (ruc ~ '^[0-9]{13}$'),
+    name         VARCHAR(200) NOT NULL,
+    email        VARCHAR(200),
+    payment_days INT          NOT NULL DEFAULT 30 CHECK (payment_days BETWEEN 0 AND 365),
+    active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_pur_supplier_ruc UNIQUE (tenant_id, ruc)
+);
+CREATE TABLE IF NOT EXISTS pur_orders (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    number          BIGINT        NOT NULL,
+    supplier_id     UUID          NOT NULL REFERENCES pur_suppliers (id),
+    order_date      DATE          NOT NULL,
+    status          VARCHAR(12)   NOT NULL CHECK (status IN ('DRAFT','APPROVED','PARTIAL','RECEIVED','CANCELLED')),
+    created_by      UUID          NOT NULL,
+    approved_by     UUID,
+    billed_subtotal NUMERIC(18,2) NOT NULL DEFAULT 0,
+    CONSTRAINT ux_pur_order_number UNIQUE (tenant_id, number),
+    CONSTRAINT ck_pur_order_approval CHECK (approved_by IS NULL OR approved_by <> created_by)   -- separación de funciones también en BD
+);
+CREATE TABLE IF NOT EXISTS pur_order_lines (
+    order_id     UUID          NOT NULL REFERENCES pur_orders (id),
+    line_no      INT           NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    quantity     NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    unit_cost    NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    received_qty NUMERIC(18,3) NOT NULL DEFAULT 0,
+    PRIMARY KEY (order_id, line_no),
+    CONSTRAINT ck_pur_line_received CHECK (received_qty >= 0 AND received_qty <= quantity)
+);
+CREATE TABLE IF NOT EXISTS pur_receipts (
+    id        UUID         PRIMARY KEY,
+    tenant_id UUID         NOT NULL,
+    order_id  UUID         NOT NULL REFERENCES pur_orders (id),
+    ref       VARCHAR(60)  NOT NULL,
+    CONSTRAINT ux_pur_receipt UNIQUE (tenant_id, order_id, ref)
+);
+CREATE TABLE IF NOT EXISTS pur_bills (
+    id          UUID          PRIMARY KEY,
+    tenant_id   UUID          NOT NULL,
+    supplier_id UUID          NOT NULL REFERENCES pur_suppliers (id),
+    order_id    UUID          REFERENCES pur_orders (id),
+    number      VARCHAR(40)   NOT NULL,
+    bill_date   DATE          NOT NULL,
+    due_date    DATE          NOT NULL,
+    subtotal    NUMERIC(18,2) NOT NULL CHECK (subtotal >= 0),
+    tax         NUMERIC(18,2) NOT NULL CHECK (tax >= 0),
+    paid        NUMERIC(18,2) NOT NULL DEFAULT 0,
+    created_by  UUID          NOT NULL,
+    CONSTRAINT ux_pur_bill UNIQUE (tenant_id, supplier_id, number),
+    CONSTRAINT ck_pur_bill_paid CHECK (paid >= 0 AND paid <= subtotal + tax),
+    CONSTRAINT ck_pur_bill_due CHECK (due_date >= bill_date)
+);
+CREATE TABLE IF NOT EXISTS pur_payments (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    bill_id    UUID          NOT NULL REFERENCES pur_bills (id),
+    amount     NUMERIC(18,2) NOT NULL CHECK (amount > 0),
+    pay_date   DATE          NOT NULL,
+    reference  VARCHAR(100),
+    created_by UUID          NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pur_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);

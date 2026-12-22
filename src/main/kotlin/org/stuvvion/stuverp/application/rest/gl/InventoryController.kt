@@ -78,3 +78,35 @@ class AnalyticsController(private val analytics: org.stuvvion.stuverp.core.servi
                                                    @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) to: LocalDate) = analytics.financial(from, to)
     @GetMapping("/inventory") suspend fun inventory() = analytics.inventory()
 }
+
+// ---------------- Compras y cuentas por pagar ----------------
+data class SupplierRequest(@field:NotBlank @field:Size(min = 13, max = 13) val ruc: String, @field:NotBlank @field:Size(max = 200) val name: String, @field:Size(max = 200) val email: String? = null, @field:Min(0) @field:Max(365) val paymentDays: Int = 30)
+data class PoLineRequest(@field:NotNull val itemId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal, @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal)
+data class PoRequest(@field:NotNull val supplierId: UUID, @field:NotNull val date: LocalDate, @field:NotEmpty @field:Size(max = 200) val lines: List<@Valid PoLineRequest>)
+data class ReceiptLineRequest(@field:NotNull val lineNo: Int, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal)
+data class PoReceiveRequest(@field:NotBlank @field:Size(max = 60) val ref: String, @field:NotNull val warehouseId: UUID, @field:NotNull val date: LocalDate, @field:NotEmpty val lines: List<@Valid ReceiptLineRequest>)
+data class BillRequest(@field:NotNull val supplierId: UUID, val orderId: UUID? = null, @field:NotBlank @field:Size(max = 40) val number: String, @field:NotNull val billDate: LocalDate,
+    @field:NotNull @field:Digits(integer = 12, fraction = 2) val subtotal: BigDecimal, @field:NotNull @field:Digits(integer = 12, fraction = 2) val tax: BigDecimal,
+    @field:jakarta.validation.constraints.Pattern(regexp = "^[0-9.]{1,20}$") val expenseAccountCode: String? = null)
+data class PayRequest(@field:NotNull @field:Digits(integer = 12, fraction = 2) val amount: BigDecimal, @field:NotNull val date: LocalDate,
+    @field:jakarta.validation.constraints.Pattern(regexp = "^[0-9.]{1,20}$") val bankAccountCode: String? = null, @field:Size(max = 100) val reference: String? = null)
+
+@RestController @RequestMapping("/api/v1/purchasing")
+class PurchasingController(private val svc: org.stuvvion.stuverp.core.service.purchasing.PurchasingService) {
+    @PostMapping("/suppliers") @ResponseStatus(HttpStatus.CREATED) suspend fun supplier(@Valid @RequestBody r: SupplierRequest) = svc.createSupplier(r.ruc, r.name, r.email, r.paymentDays)
+    @GetMapping("/suppliers") suspend fun suppliers() = svc.suppliers()
+    @PostMapping("/orders") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun order(@Valid @RequestBody r: PoRequest) = svc.createOrder(r.supplierId, r.date, r.lines.map { org.stuvvion.stuverp.core.service.purchasing.NewPoLine(it.itemId, it.quantity, it.unitCost) })
+    @GetMapping("/orders") suspend fun orders(@RequestParam(required = false) status: org.stuvvion.stuverp.core.model.purchasing.PoStatus?) = svc.orders(status)
+    @GetMapping("/orders/{id}") suspend fun order(@PathVariable id: UUID) = svc.order(id)
+    @PostMapping("/orders/{id}/approve") suspend fun approve(@PathVariable id: UUID) = svc.approve(id)
+    @PostMapping("/orders/{id}/cancel") suspend fun cancel(@PathVariable id: UUID) = svc.cancel(id)
+    @PostMapping("/orders/{id}/receipts") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun receive(@PathVariable id: UUID, @Valid @RequestBody r: PoReceiveRequest) = svc.receive(id, r.ref, r.warehouseId, r.date, r.lines.map { org.stuvvion.stuverp.core.service.purchasing.ReceiptLine(it.lineNo, it.quantity) })
+    @PostMapping("/bills") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun bill(@Valid @RequestBody r: BillRequest) = svc.registerBill(r.supplierId, r.orderId, r.number, r.billDate, r.subtotal, r.tax, r.expenseAccountCode)
+    @GetMapping("/bills") suspend fun bills(@RequestParam(defaultValue = "false") openOnly: Boolean) = svc.bills(openOnly)
+    @PostMapping("/bills/{id}/payments") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun pay(@PathVariable id: UUID, @Valid @RequestBody r: PayRequest) = svc.pay(id, r.amount, r.date, r.bankAccountCode ?: "1.1.1.02", r.reference)
+    @GetMapping("/aging") suspend fun aging(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) asOf: LocalDate) = svc.aging(asOf)
+}
