@@ -2,31 +2,16 @@ package org.stuvvion.stuverp.core.service.accounting
 
 import org.springframework.stereotype.Service
 import org.stuvvion.stuverp.core.port.input.finance.GetFinancialReportUseCase
+import org.stuvvion.stuverp.core.service.gl.GlService
 import java.time.LocalDate
-import java.util.*
+import java.util.UUID
 
+/** Reportes financieros calculados del libro mayor real (el tenant sale del token autenticado, no del parámetro). */
 @Service
-class FinancialReportService : GetFinancialReportUseCase {
+class FinancialReportService(private val gl: GlService) : GetFinancialReportUseCase {
+    override suspend fun generateBalanceSheet(date: LocalDate, tenantId: UUID): Map<String, Any> =
+        gl.balanceSheet(date).let { mapOf("date" to it.date, "assets" to it.assets, "liabilities" to it.liabilities, "equity" to it.equity, "currentResult" to it.currentResult, "balanced" to it.balanced) }
 
-    override suspend fun generateBalanceSheet(date: LocalDate, tenantId: UUID): Map<String, Any> {
-        // Implementation logic for generating balance sheet from ledger entries
-        return mapOf(
-            "tenantId" to tenantId,
-            "date" to date,
-            "assets" to 50000.0,
-            "liabilities" to 20000.0,
-            "equity" to 30000.0
-        )
-    }
-
-    override suspend fun generateProfitAndLoss(from: LocalDate, to: LocalDate, tenantId: UUID): Map<String, Any> {
-        // Implementation logic for generating P&L from income/expense accounts
-        return mapOf(
-            "tenantId" to tenantId,
-            "period" to "$from to $to",
-            "income" to 15000.0,
-            "expenses" to 8000.0,
-            "netIncome" to 7000.0
-        )
-    }
+    override suspend fun generateProfitAndLoss(from: LocalDate, to: LocalDate, tenantId: UUID): Map<String, Any> =
+        gl.incomeStatement(from, to).let { mapOf("from" to it.from, "to" to it.to, "income" to it.revenue, "expenses" to it.expenses, "netIncome" to it.netIncome) }
 }

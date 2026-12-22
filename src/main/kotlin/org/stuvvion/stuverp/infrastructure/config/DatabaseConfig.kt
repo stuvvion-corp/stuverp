@@ -119,7 +119,7 @@ class DatabaseConfig(
         ConnectionFactoryInitializer().apply {
             setConnectionFactory(masterFactory)
             setDatabasePopulator(
-                ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"))
+                ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
             )
         }
 

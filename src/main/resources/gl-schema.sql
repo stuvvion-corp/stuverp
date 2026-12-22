@@ -1,0 +1,172 @@
+-- =====================================================================
+-- Contabilidad general (libro mayor de partida doble) — esquema idempotente. Sin FK a tenants (lo define Management).
+-- Los asientos y sus líneas son INMUTABLES: el código solo inserta; los errores se corrigen con asientos de reverso.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS gl_accounts (
+    id         UUID         PRIMARY KEY,
+    tenant_id  UUID         NOT NULL,
+    code       VARCHAR(30)  NOT NULL,
+    name       VARCHAR(200) NOT NULL,
+    type       VARCHAR(12)  NOT NULL CHECK (type IN ('ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE')),
+    parent_id  UUID,
+    level      INTEGER      NOT NULL CHECK (level BETWEEN 1 AND 8),
+    postable   BOOLEAN      NOT NULL,
+    active     BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_gl_accounts_code UNIQUE (tenant_id, code)
+);
+CREATE INDEX IF NOT EXISTS ix_gl_accounts_parent ON gl_accounts (tenant_id, parent_id);
+
+CREATE TABLE IF NOT EXISTS gl_counters (
+    tenant_id   UUID   PRIMARY KEY,
+    last_number BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gl_periods (
+    tenant_id UUID        NOT NULL,
+    year      INTEGER     NOT NULL,
+    month     INTEGER     NOT NULL CHECK (month BETWEEN 1 AND 12),
+    status    VARCHAR(8)  NOT NULL CHECK (status IN ('OPEN','CLOSED')),
+    changed_by UUID       NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, year, month)
+);
+
+CREATE TABLE IF NOT EXISTS gl_journal_entries (
+    id          UUID         PRIMARY KEY,
+    tenant_id   UUID         NOT NULL,
+    number      BIGINT       NOT NULL,
+    entry_date  DATE         NOT NULL,
+    description VARCHAR(500) NOT NULL,
+    source      VARCHAR(30)  NOT NULL,
+    source_ref  VARCHAR(100),
+    reversal_of UUID,
+    created_by  UUID         NOT NULL,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_gl_entry_number UNIQUE (tenant_id, number),
+    CONSTRAINT ux_gl_entry_source UNIQUE (tenant_id, source, source_ref)
+);
+CREATE INDEX IF NOT EXISTS ix_gl_entries_date ON gl_journal_entries (tenant_id, entry_date, number);
+
+CREATE TABLE IF NOT EXISTS gl_journal_lines (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    entry_id       UUID          NOT NULL REFERENCES gl_journal_entries (id),
+    line_no        INTEGER       NOT NULL,
+    account_id     UUID          NOT NULL REFERENCES gl_accounts (id),
+    debit          NUMERIC(18,2) NOT NULL CHECK (debit >= 0),
+    credit         NUMERIC(18,2) NOT NULL CHECK (credit >= 0),
+    description    VARCHAR(300),
+    cost_center_id UUID,
+    CONSTRAINT ck_gl_line_one_side CHECK ((debit > 0 AND credit = 0) OR (credit > 0 AND debit = 0)),
+    CONSTRAINT ux_gl_line UNIQUE (entry_id, line_no)
+);
+CREATE INDEX IF NOT EXISTS ix_gl_lines_account ON gl_journal_lines (tenant_id, account_id);
+CREATE INDEX IF NOT EXISTS ix_gl_lines_entry ON gl_journal_lines (entry_id);
+
+-- =====================================================================
+-- Bancos y conciliación. El número de cuenta NO se guarda completo: solo los últimos 4 dígitos (minimización de datos).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS bank_accounts (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    name            VARCHAR(150)  NOT NULL,
+    bank_name       VARCHAR(100)  NOT NULL,
+    number_last4    VARCHAR(4)    NOT NULL,
+    currency        CHAR(3)       NOT NULL DEFAULT 'USD',
+    gl_account_id   UUID          NOT NULL REFERENCES gl_accounts (id),
+    opening_balance NUMERIC(18,2) NOT NULL DEFAULT 0,
+    opening_date    DATE          NOT NULL DEFAULT DATE '1900-01-01', -- saldo de apertura del banco a esta fecha; las partidas del libro hasta ella no se concilian
+    active          BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_bank_gl_account UNIQUE (tenant_id, gl_account_id)
+);
+
+CREATE TABLE IF NOT EXISTS bank_statement_lines (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    bank_account_id   UUID          NOT NULL REFERENCES bank_accounts (id),
+    line_date         DATE          NOT NULL,
+    description       VARCHAR(300)  NOT NULL,
+    reference         VARCHAR(100),
+    amount            NUMERIC(18,2) NOT NULL CHECK (amount <> 0),
+    external_id       VARCHAR(64)   NOT NULL,
+    status            VARCHAR(10)   NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED','MATCHED','IGNORED')),
+    matched_gl_line_id UUID         REFERENCES gl_journal_lines (id),
+    matched_by        UUID,
+    matched_at        TIMESTAMPTZ,
+    note              VARCHAR(300),
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_bank_line_ext UNIQUE (tenant_id, bank_account_id, external_id),
+    CONSTRAINT ck_bank_line_match CHECK ((status = 'MATCHED') = (matched_gl_line_id IS NOT NULL))
+);
+-- Una línea del libro mayor solo puede conciliarse con una línea de extracto.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_bank_line_gl ON bank_statement_lines (matched_gl_line_id) WHERE matched_gl_line_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_bank_lines_acct ON bank_statement_lines (tenant_id, bank_account_id, line_date);
+
+-- =====================================================================
+-- Inventario y bodegas. Costo promedio ponderado por (ítem, bodega). El kardex (inv_movements) es inmutable;
+-- inv_stock es la proyección que se actualiza bajo bloqueo de fila dentro de la misma transacción del movimiento.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS inv_warehouses (
+    id        UUID         PRIMARY KEY,
+    tenant_id UUID         NOT NULL,
+    code      VARCHAR(20)  NOT NULL,
+    name      VARCHAR(150) NOT NULL,
+    active    BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_inv_wh_code UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS inv_items (
+    id        UUID          PRIMARY KEY,
+    tenant_id UUID          NOT NULL,
+    sku       VARCHAR(40)   NOT NULL,
+    name      VARCHAR(200)  NOT NULL,
+    unit      VARCHAR(10)   NOT NULL,
+    min_stock NUMERIC(18,3) NOT NULL DEFAULT 0 CHECK (min_stock >= 0),
+    active    BOOLEAN       NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_inv_item_sku UNIQUE (tenant_id, sku)
+);
+CREATE TABLE IF NOT EXISTS inv_stock (
+    tenant_id    UUID          NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    warehouse_id UUID          NOT NULL REFERENCES inv_warehouses (id),
+    quantity     NUMERIC(18,3) NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+    avg_cost     NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (avg_cost >= 0),
+    PRIMARY KEY (item_id, warehouse_id)
+);
+CREATE TABLE IF NOT EXISTS inv_movements (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    number       BIGINT        NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    warehouse_id UUID          NOT NULL REFERENCES inv_warehouses (id),
+    type         VARCHAR(16)   NOT NULL CHECK (type IN ('RECEIPT','ISSUE','TRANSFER_OUT','TRANSFER_IN','ADJUST_IN','ADJUST_OUT')),
+    quantity     NUMERIC(18,3) NOT NULL CHECK (quantity <> 0),   -- con signo: entrada (+), salida (−)
+    unit_cost    NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    total_cost   NUMERIC(18,2) NOT NULL,                          -- con signo
+    move_date    DATE          NOT NULL,
+    reference    VARCHAR(100),
+    source       VARCHAR(30)   NOT NULL,
+    source_ref   VARCHAR(100),
+    transfer_id  UUID,
+    created_by   UUID          NOT NULL,
+    created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_inv_mov_number UNIQUE (tenant_id, number),
+    CONSTRAINT ux_inv_mov_source UNIQUE (tenant_id, source, source_ref)
+);
+CREATE INDEX IF NOT EXISTS ix_inv_mov_item ON inv_movements (tenant_id, item_id, warehouse_id, move_date, number);
+CREATE TABLE IF NOT EXISTS inv_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- =====================================================================
+-- RBAC de los módulos financieros y de inventario (contabilidad, bancos, bodega). El OWNER de Management tiene todo;
+-- el resto solo lo que le dan sus roles. Los permisos de cada rol viven en código (ErpRole).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS erp_role_grants (
+    tenant_id  UUID        NOT NULL,
+    user_id    UUID        NOT NULL,
+    role_code  VARCHAR(30) NOT NULL,
+    granted_by UUID        NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, user_id, role_code)
+);
+CREATE INDEX IF NOT EXISTS ix_erp_grants_user ON erp_role_grants (tenant_id, user_id);
