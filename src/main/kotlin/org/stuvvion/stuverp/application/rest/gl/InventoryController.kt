@@ -110,3 +110,26 @@ class PurchasingController(private val svc: org.stuvvion.stuverp.core.service.pu
     suspend fun pay(@PathVariable id: UUID, @Valid @RequestBody r: PayRequest) = svc.pay(id, r.amount, r.date, r.bankAccountCode ?: "1.1.1.02", r.reference)
     @GetMapping("/aging") suspend fun aging(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) asOf: LocalDate) = svc.aging(asOf)
 }
+
+// ---------------- Ventas y cuentas por cobrar ----------------
+data class CustomerRequest(@field:NotBlank @field:Pattern(regexp = "^0[4567]$") val idType: String, @field:NotBlank @field:Size(max = 20) val identification: String,
+    @field:NotBlank @field:Size(max = 200) val name: String, @field:Size(max = 200) val email: String? = null, @field:Min(0) @field:Max(365) val creditDays: Int = 0,
+    @field:DecimalMin("0") @field:Digits(integer = 12, fraction = 2) val creditLimit: BigDecimal = BigDecimal.ZERO)
+data class SalesInvoiceRequest(@field:NotNull val customerId: UUID, @field:NotBlank @field:Size(max = 40) val number: String, @field:NotNull val issueDate: LocalDate,
+    @field:NotNull @field:Digits(integer = 12, fraction = 2) val subtotal: BigDecimal, @field:NotNull @field:Digits(integer = 12, fraction = 2) val tax: BigDecimal,
+    @field:Size(max = 30) val source: String = "MANUAL", @field:Size(max = 100) val sourceRef: String? = null, @field:Pattern(regexp = "^[0-9.]{1,20}$") val revenueAccountCode: String? = null)
+data class CollectRequest(@field:NotNull @field:Digits(integer = 12, fraction = 2) val amount: BigDecimal, @field:NotNull val date: LocalDate,
+    @field:Pattern(regexp = "^[0-9.]{1,20}$") val bankAccountCode: String? = null, @field:Size(max = 100) val reference: String? = null)
+
+@RestController @RequestMapping("/api/v1/receivables")
+class ReceivablesController(private val svc: org.stuvvion.stuverp.core.service.receivables.ReceivablesService) {
+    @PostMapping("/customers") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun customer(@Valid @RequestBody r: CustomerRequest) = svc.createCustomer(r.idType, r.identification, r.name, r.email, r.creditDays, r.creditLimit)
+    @GetMapping("/customers") suspend fun customers() = svc.customers()
+    @PostMapping("/invoices") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun invoice(@Valid @RequestBody r: SalesInvoiceRequest) = svc.registerInvoice(r.customerId, r.number, r.issueDate, r.subtotal, r.tax, r.source, r.sourceRef, r.revenueAccountCode ?: "4.1")
+    @GetMapping("/invoices") suspend fun invoices(@RequestParam(required = false) customerId: UUID?, @RequestParam(defaultValue = "false") openOnly: Boolean) = svc.invoices(customerId, openOnly)
+    @PostMapping("/invoices/{id}/receipts") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun collect(@PathVariable id: UUID, @Valid @RequestBody r: CollectRequest) = svc.collect(id, r.amount, r.date, r.bankAccountCode ?: "1.1.1.02", r.reference)
+    @GetMapping("/aging") suspend fun aging(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) asOf: LocalDate) = svc.aging(asOf)
+}
