@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Primary
 import org.springframework.core.io.ClassPathResource
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer
@@ -114,7 +115,9 @@ class DatabaseConfig(
             tenantFactoryResolver = ::tenantReadConnectionFactory
         )
 
+    /** No perezoso: con `spring.main.lazy-initialization` nadie lo pediría y las tablas de RR. HH. y contabilidad no se crearían. */
     @Bean
+    @Lazy(false)
     fun initializer(): ConnectionFactoryInitializer =
         ConnectionFactoryInitializer().apply {
             setConnectionFactory(masterFactory)
