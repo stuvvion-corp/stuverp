@@ -18,6 +18,7 @@ data class ReceiptRequest(
     @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
     @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal, @field:NotNull val date: LocalDate,
     @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
+    @field:jakarta.validation.constraints.Pattern(regexp = "^[0-9.]{1,20}$") val offsetAccountCode: String? = null,
 )
 data class IssueRequest(
     @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
@@ -43,7 +44,7 @@ class InventoryController(private val inv: InventoryService) {
     @PostMapping("/items") @ResponseStatus(HttpStatus.CREATED) suspend fun createItem(@Valid @RequestBody r: ItemRequest) = inv.createItem(r.sku, r.name, r.unit, r.minStock)
 
     @PostMapping("/receipts") @ResponseStatus(HttpStatus.CREATED)
-    suspend fun receive(@Valid @RequestBody r: ReceiptRequest) = inv.receive(r.itemId, r.warehouseId, r.quantity, r.unitCost, r.date, r.reference, "MANUAL", r.sourceRef)
+    suspend fun receive(@Valid @RequestBody r: ReceiptRequest) = inv.receive(r.itemId, r.warehouseId, r.quantity, r.unitCost, r.date, r.reference, "MANUAL", r.sourceRef, r.offsetAccountCode)
     @PostMapping("/issues") @ResponseStatus(HttpStatus.CREATED)
     suspend fun issue(@Valid @RequestBody r: IssueRequest) = inv.issue(r.itemId, r.warehouseId, r.quantity, r.date, r.reference, "MANUAL", r.sourceRef)
     @PostMapping("/transfers") @ResponseStatus(HttpStatus.CREATED)
