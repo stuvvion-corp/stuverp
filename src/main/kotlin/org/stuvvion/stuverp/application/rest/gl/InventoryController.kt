@@ -156,3 +156,10 @@ class FixedAssetsController(private val svc: org.stuvvion.stuverp.core.service.f
     @PostMapping("/depreciation/{year}/{month}") suspend fun depreciate(@PathVariable year: Int, @PathVariable month: Int) = svc.depreciate(year, month)
     @PostMapping("/{id}/dispose") suspend fun dispose(@PathVariable id: UUID, @Valid @RequestBody r: DisposeRequest) = svc.dispose(id, r.date)
 }
+
+// ---------------- Contabilización de nómina ----------------
+@RestController @RequestMapping("/api/v1/payroll-accounting")
+class PayrollAccountingController(private val svc: org.stuvvion.stuverp.core.service.payrollacct.PayrollAccountingService) {
+    /** Asienta en el mayor un rol aprobado. Reintentar devuelve el mismo asiento. */
+    @PostMapping("/runs/{runId}/post") suspend fun post(@PathVariable runId: UUID) = svc.post(runId)
+}
