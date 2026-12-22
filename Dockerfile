@@ -10,7 +10,7 @@ WORKDIR /build
 # Copy only what is necessary to maximize layer caching
 COPY gradlew .
 COPY gradle gradle
-COPY build.gradle.kts settings.gradle.kts ./
+COPY build.gradle.kts settings.gradle.kts gradle.properties ./
 
 RUN chmod +x gradlew
 
@@ -30,7 +30,7 @@ RUN --mount=type=cache,target=/root/.gradle/wrapper,sharing=locked \
 COPY src src
 
 ENV APP_LOG_LEVEL=INFO \
-    APPLICATION_NAME=facturacion
+    APPLICATION_NAME=stuverp
 
 RUN mkdir -p src/main/resources/graphql-client src/main/resources/schema && \
     touch src/main/resources/graphql-client/placeholder.graphqls
@@ -62,8 +62,8 @@ RUN apk add --no-cache tini curl \
 WORKDIR /app
 
 # If your artifact changes version, pass it via build-arg:
-#   docker build --build-arg JAR_FILE=facturacion-1.2.0.jar .
-ARG JAR_FILE=facturacion-0.0.1-SNAPSHOT.jar
+#   docker build --build-arg JAR_FILE=stuverp-1.2.0.jar .
+ARG JAR_FILE=stuverp-0.0.1-SNAPSHOT.jar
 COPY --from=builder --chown=spring:spring /build/build/libs/${JAR_FILE} /app/app.jar
 
 USER spring
