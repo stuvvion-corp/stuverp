@@ -63,3 +63,43 @@ CREATE TABLE IF NOT EXISTS gl_journal_lines (
 );
 CREATE INDEX IF NOT EXISTS ix_gl_lines_account ON gl_journal_lines (tenant_id, account_id);
 CREATE INDEX IF NOT EXISTS ix_gl_lines_entry ON gl_journal_lines (entry_id);
+
+-- =====================================================================
+-- Bancos y conciliación. El número de cuenta NO se guarda completo: solo los últimos 4 dígitos (minimización de datos).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS bank_accounts (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    name            VARCHAR(150)  NOT NULL,
+    bank_name       VARCHAR(100)  NOT NULL,
+    number_last4    VARCHAR(4)    NOT NULL,
+    currency        CHAR(3)       NOT NULL DEFAULT 'USD',
+    gl_account_id   UUID          NOT NULL REFERENCES gl_accounts (id),
+    opening_balance NUMERIC(18,2) NOT NULL DEFAULT 0,
+    opening_date    DATE          NOT NULL DEFAULT DATE '1900-01-01', -- saldo de apertura del banco a esta fecha; las partidas del libro hasta ella no se concilian
+    active          BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_bank_gl_account UNIQUE (tenant_id, gl_account_id)
+);
+
+CREATE TABLE IF NOT EXISTS bank_statement_lines (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    bank_account_id   UUID          NOT NULL REFERENCES bank_accounts (id),
+    line_date         DATE          NOT NULL,
+    description       VARCHAR(300)  NOT NULL,
+    reference         VARCHAR(100),
+    amount            NUMERIC(18,2) NOT NULL CHECK (amount <> 0),
+    external_id       VARCHAR(64)   NOT NULL,
+    status            VARCHAR(10)   NOT NULL DEFAULT 'UNMATCHED' CHECK (status IN ('UNMATCHED','MATCHED','IGNORED')),
+    matched_gl_line_id UUID         REFERENCES gl_journal_lines (id),
+    matched_by        UUID,
+    matched_at        TIMESTAMPTZ,
+    note              VARCHAR(300),
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_bank_line_ext UNIQUE (tenant_id, bank_account_id, external_id),
+    CONSTRAINT ck_bank_line_match CHECK ((status = 'MATCHED') = (matched_gl_line_id IS NOT NULL))
+);
+-- Una línea del libro mayor solo puede conciliarse con una línea de extracto.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_bank_line_gl ON bank_statement_lines (matched_gl_line_id) WHERE matched_gl_line_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_bank_lines_acct ON bank_statement_lines (tenant_id, bank_account_id, line_date);
