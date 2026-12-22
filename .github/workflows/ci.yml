@@ -1,0 +1,33 @@
+# Validación de cada PR: pruebas unitarias y de integración (PostgreSQL con Testcontainers) e imagen. No publica ni despliega.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon test --console=plain
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (sin publicar) para detectar fallos del Dockerfile
+        run: docker build -t stuverp-api:ci .

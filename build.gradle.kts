@@ -72,7 +72,7 @@ dependencies {
     implementation("io.konform:konform-jvm:0.11.1")
     implementation("io.konform:konform:0.11.1")
     implementation("tools.jackson.module:jackson-module-kotlin")
-    implementation("com.resend:resend-java:+")
+    implementation("com.resend:resend-java:4.35.0")
     implementation("org.apache.commons:commons-pool2")
     implementation("io.projectreactor.kotlin:reactor-kotlin-extensions")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
