@@ -283,3 +283,31 @@ CREATE TABLE IF NOT EXISTS ar_receipts (
     reference  VARCHAR(100),
     created_by UUID          NOT NULL
 );
+
+-- =====================================================================
+-- Activos fijos con depreciación en línea recta. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS fa_assets (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    code            VARCHAR(30)   NOT NULL,
+    name            VARCHAR(200)  NOT NULL,
+    asset_account   VARCHAR(20)   NOT NULL,                    -- cuenta contable del activo (p. ej. 1.2.1.02)
+    in_service_date DATE          NOT NULL,
+    cost            NUMERIC(18,2) NOT NULL CHECK (cost > 0),
+    residual_value  NUMERIC(18,2) NOT NULL DEFAULT 0,
+    life_months     INT           NOT NULL CHECK (life_months BETWEEN 1 AND 1200),
+    accumulated     NUMERIC(18,2) NOT NULL DEFAULT 0,
+    status          VARCHAR(10)   NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','DISPOSED')),
+    created_by      UUID          NOT NULL,
+    CONSTRAINT ux_fa_asset_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_fa_residual CHECK (residual_value >= 0 AND residual_value < cost),
+    CONSTRAINT ck_fa_accumulated CHECK (accumulated >= 0 AND accumulated <= cost - residual_value)
+);
+CREATE TABLE IF NOT EXISTS fa_depreciations (
+    asset_id UUID          NOT NULL REFERENCES fa_assets (id),
+    period   DATE          NOT NULL,                           -- primer día del mes depreciado
+    tenant_id UUID         NOT NULL,
+    amount   NUMERIC(18,2) NOT NULL CHECK (amount > 0),
+    PRIMARY KEY (asset_id, period)                             -- una depreciación por activo y mes: la corrida es idempotente
+);

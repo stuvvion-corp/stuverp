@@ -40,9 +40,10 @@ class FinanceController(
     suspend fun listAssets(): ResponseEntity<List<FixedAsset>> =
         ResponseEntity.ok(assetUseCase.listAssets(currentTenantId()))
 
+    /** Retirado: depreciaba en cada llamada (no idempotente) y sin asiento contable. La corrida real es POST /api/v1/fixed-assets/depreciation/{año}/{mes}. */
     @PostMapping("/assets/depreciate")
-    suspend fun depreciate(): ResponseEntity<Map<String, Boolean>> =
-        ResponseEntity.ok(mapOf("success" to assetUseCase.performMonthlyDepreciation(currentTenantId())))
+    suspend fun depreciate(): ResponseEntity<Map<String, String>> =
+        ResponseEntity.status(410).body(mapOf("error" to "Endpoint retirado: use POST /api/v1/fixed-assets/depreciation/{year}/{month}"))
 
     @GetMapping("/reports/balance-sheet")
     suspend fun getBalanceSheet(

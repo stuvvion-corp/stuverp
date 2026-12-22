@@ -140,3 +140,19 @@ class TaxReportController(private val tax: org.stuvvion.stuverp.core.service.tax
     @GetMapping("/vat/{year}/{month}") suspend fun vat(@PathVariable year: Int, @PathVariable month: Int) = tax.vatSummary(year, month)
     @GetMapping("/ats-draft/{year}/{month}") suspend fun ats(@PathVariable year: Int, @PathVariable month: Int) = tax.atsDraft(year, month)
 }
+
+// ---------------- Activos fijos ----------------
+data class AssetRequest(@field:NotBlank @field:Size(max = 30) val code: String, @field:NotBlank @field:Size(max = 200) val name: String,
+    @field:NotBlank @field:Pattern(regexp = "^[0-9.]{1,20}$") val assetAccount: String, @field:NotNull val inServiceDate: LocalDate,
+    @field:NotNull @field:Positive @field:Digits(integer = 12, fraction = 2) val cost: BigDecimal, @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 12, fraction = 2) val residualValue: BigDecimal,
+    @field:NotNull @field:Min(1) @field:Max(1200) val lifeMonths: Int, @field:NotBlank @field:Pattern(regexp = "^[0-9.]{1,20}$") val offsetAccountCode: String)
+data class DisposeRequest(@field:NotNull val date: LocalDate)
+
+@RestController @RequestMapping("/api/v1/fixed-assets")
+class FixedAssetsController(private val svc: org.stuvvion.stuverp.core.service.fixedassets.FixedAssetsService) {
+    @PostMapping @ResponseStatus(HttpStatus.CREATED)
+    suspend fun register(@Valid @RequestBody r: AssetRequest) = svc.register(r.code, r.name, r.assetAccount, r.inServiceDate, r.cost, r.residualValue, r.lifeMonths, r.offsetAccountCode)
+    @GetMapping suspend fun list(@RequestParam(defaultValue = "false") activeOnly: Boolean) = svc.assets(activeOnly)
+    @PostMapping("/depreciation/{year}/{month}") suspend fun depreciate(@PathVariable year: Int, @PathVariable month: Int) = svc.depreciate(year, month)
+    @PostMapping("/{id}/dispose") suspend fun dispose(@PathVariable id: UUID, @Valid @RequestBody r: DisposeRequest) = svc.dispose(id, r.date)
+}
