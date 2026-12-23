@@ -51,7 +51,7 @@ class PurchasingTest {
     private val glRepo = InMemoryGl()
     private val gl = GlService(access, glRepo, audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
     private val inv = InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl)
-    private val pur = PurchasingService(access, InMemoryPurchasing(), inv, gl, audit, DirectUnitOfWork)
+    private val pur = PurchasingService(access, InMemoryPurchasing(), inv, gl, audit, DirectUnitOfWork, org.stuvvion.stuverp.core.port.output.approval.ApprovalGate.None)
     private val d = LocalDate.of(2026, 12, 10)
     private fun asUser(u: UUID) { principal.principal = AuthenticatedPrincipal(u, tenant, "MEMBER") }
     private fun asOwner() { principal.principal = AuthenticatedPrincipal(owner, tenant, "OWNER") }

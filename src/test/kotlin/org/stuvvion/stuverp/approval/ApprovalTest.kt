@@ -14,7 +14,15 @@ import org.stuvvion.stuverp.gl.erpAccess
 import org.stuvvion.stuverp.hr.DirectUnitOfWork
 import org.stuvvion.stuverp.hr.FakePrincipal
 import org.stuvvion.stuverp.hr.InMemoryAudit
+import org.stuvvion.stuverp.core.service.purchasing.NewPoLine
+import org.stuvvion.stuverp.core.service.gl.GlService
+import org.stuvvion.stuverp.core.service.inventory.InventoryService
+import org.stuvvion.stuverp.core.service.purchasing.PurchasingService
+import org.stuvvion.stuverp.gl.InMemoryGl
+import org.stuvvion.stuverp.gl.InMemoryInventory
+import org.stuvvion.stuverp.gl.InMemoryPurchasing
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -87,6 +95,25 @@ class ApprovalTest {
         assertThrows(GlForbiddenException::class.java) { runBlocking { svc.submit("EXPENSE", UUID.randomUUID(), bd("1"), "x") } }             // auditor no envía
         assertThrows(GlForbiddenException::class.java) { runBlocking { svc.setRule("EXPENSE", 3, bd("1"), "SALES") } }
         principal.principal = AuthenticatedPrincipal(owner, UUID.randomUUID(), "OWNER"); assertTrue(svc.list(null, null).isEmpty()); assertThrows(GlNotFoundException::class.java) { runBlocking { svc.get(p.id) } }
+        Unit
+    }
+
+    @Test fun `la orden de compra no se aprueba sin la aprobacion configurada cuando hay regla`() = runBlocking {
+        setup()
+        val clock = Clock.fixed(Instant.parse("2026-12-23T12:00:00Z"), ZoneOffset.UTC)
+        val gl = GlService(access, InMemoryGl(), audit, DirectUnitOfWork, clock); val inv = InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl)
+        val pur = PurchasingService(access, InMemoryPurchasing(), inv, gl, audit, DirectUnitOfWork, svc)
+        principal.principal = AuthenticatedPrincipal(owner, tenant, "OWNER"); access.grant(seller, ErpRole.PURCHASER); val it = inv.createItem("A", "a", "UN", BigDecimal.ZERO)
+        asUser(ctl); svc.setRule("PURCHASE_ORDER", 1, bd("1000"), "ACCOUNTANT")
+        asUser(seller); val s = pur.createSupplier("1790012345001", "Prov", null)
+        val big = pur.createOrder(s.id, LocalDate.of(2026, 12, 23), listOf(NewPoLine(it.id, bd("10"), bd("500"))))      // 5000 ≥ 1000
+        val small = pur.createOrder(s.id, LocalDate.of(2026, 12, 23), listOf(NewPoLine(it.id, bd("1"), bd("10"))))      // 10 < 1000
+        asUser(ctl); assertThrows(GlConflictException::class.java) { runBlocking { pur.approve(big.id) } }                // sin solicitud aprobada
+        assertEquals("APPROVED", pur.approve(small.id).status.name)                                                      // bajo el umbral: sin bloqueo
+        asUser(seller); val req = svc.submit("PURCHASE_ORDER", big.id, big.total, "OC ${big.number}")
+        asUser(ctl); assertThrows(GlConflictException::class.java) { runBlocking { pur.approve(big.id) } }                // pendiente
+        asUser(acc); svc.approve(req.id, null)
+        asUser(ctl); assertEquals("APPROVED", pur.approve(big.id).status.name)
         Unit
     }
 }

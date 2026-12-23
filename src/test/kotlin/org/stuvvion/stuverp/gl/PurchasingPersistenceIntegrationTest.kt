@@ -62,7 +62,7 @@ class PurchasingPersistenceIntegrationTest {
         val access = ErpAccessService(principal, R2dbcErpRoleGrantAdapter(db), au, u)
         gl = GlService(access, R2dbcGlAdapter(db), au, u, java.time.Clock.systemUTC())
         inv = InventoryService(access, R2dbcInventoryAdapter(db), au, u, gl)
-        pur = PurchasingService(access, R2dbcPurchasingAdapter(db), inv, gl, au, u)
+        pur = PurchasingService(access, R2dbcPurchasingAdapter(db), inv, gl, au, u, org.stuvvion.stuverp.core.port.output.approval.ApprovalGate.None)
     }
     @BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
 

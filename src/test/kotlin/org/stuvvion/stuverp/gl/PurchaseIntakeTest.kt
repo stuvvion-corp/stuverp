@@ -27,7 +27,7 @@ class PurchaseIntakeTest {
     private val principal = FakePrincipal(AuthenticatedPrincipal(owner, tenant, "OWNER"))
     private val audit = InMemoryAudit(); private val grants = InMemoryErpGrants(); private val access = erpAccess(principal, grants, audit)
     private val gl = GlService(access, InMemoryGl(), audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
-    private val pur = PurchasingService(access, InMemoryPurchasing(), InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl), gl, audit, DirectUnitOfWork)
+    private val pur = PurchasingService(access, InMemoryPurchasing(), InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl), gl, audit, DirectUnitOfWork, org.stuvvion.stuverp.core.port.output.approval.ApprovalGate.None)
     private val intake = PurchaseIntakeService(access, pur, DirectUnitOfWork)
 
     private val ruc = "1790012345001"

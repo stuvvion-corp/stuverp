@@ -66,7 +66,7 @@ class BudgetPersistenceIntegrationTest {
         gl = GlService(access, R2dbcGlAdapter(db), au, u, java.time.Clock.systemUTC())
         val inv = Inv(access, R2dbcInventoryAdapter(db), au, u, gl)
         bud = BudgetService(access, R2dbcBudgetAdapter(db), gl, ReceivablesService(access, R2dbcReceivablesAdapter(db), gl, au, u),
-            PurchasingService(access, R2dbcPurchasingAdapter(db), inv, gl, au, u), au, u)
+            PurchasingService(access, R2dbcPurchasingAdapter(db), inv, gl, au, u, org.stuvvion.stuverp.core.port.output.approval.ApprovalGate.None), au, u)
     }
     @BeforeEach fun freshTenant() { tenant = UUID.randomUUID(); principal.principal = AuthenticatedPrincipal(user, tenant, "OWNER") }
 
