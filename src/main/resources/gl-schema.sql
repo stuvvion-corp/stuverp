@@ -379,3 +379,40 @@ CREATE TABLE IF NOT EXISTS org_branches (
     active          BOOLEAN      NOT NULL DEFAULT TRUE,
     CONSTRAINT ux_org_branch UNIQUE (legal_entity_id, code)
 );
+
+-- =====================================================================
+-- Motor de aprobaciones: reglas por tipo de documento/monto/rol, solicitudes y sus pasos. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS wf_rules (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    document_type VARCHAR(40)   NOT NULL,
+    step          INT           NOT NULL CHECK (step BETWEEN 1 AND 5),
+    min_amount    NUMERIC(18,2) NOT NULL CHECK (min_amount >= 0),
+    approver_role VARCHAR(30)   NOT NULL,
+    CONSTRAINT ux_wf_rule UNIQUE (tenant_id, document_type, step)
+);
+CREATE TABLE IF NOT EXISTS wf_requests (
+    id            UUID          PRIMARY KEY,
+    tenant_id     UUID          NOT NULL,
+    document_type VARCHAR(40)   NOT NULL,
+    document_id   UUID          NOT NULL,
+    amount        NUMERIC(18,2) NOT NULL CHECK (amount >= 0),
+    description   VARCHAR(300)  NOT NULL,
+    status        VARCHAR(10)   NOT NULL CHECK (status IN ('PENDING','APPROVED','REJECTED','CANCELLED')),
+    requested_by  UUID          NOT NULL,
+    created_at    TIMESTAMPTZ   NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_wf_one_pending ON wf_requests (tenant_id, document_type, document_id) WHERE status = 'PENDING';
+CREATE INDEX IF NOT EXISTS ix_wf_requests_status ON wf_requests (tenant_id, status, created_at DESC);
+CREATE TABLE IF NOT EXISTS wf_request_steps (
+    request_id    UUID         NOT NULL REFERENCES wf_requests (id),
+    step          INT          NOT NULL,
+    approver_role VARCHAR(30)  NOT NULL,
+    decision      VARCHAR(10)  NOT NULL CHECK (decision IN ('PENDING','APPROVED','REJECTED')),
+    decided_by    UUID,
+    comment       VARCHAR(500),
+    decided_at    TIMESTAMPTZ,
+    PRIMARY KEY (request_id, step),
+    CONSTRAINT ck_wf_decided CHECK ((decision = 'PENDING') = (decided_by IS NULL))
+);
