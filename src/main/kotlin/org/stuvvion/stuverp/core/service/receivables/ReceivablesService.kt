@@ -91,6 +91,9 @@ class ReceivablesService(
 
     suspend fun invoices(customerId: UUID? = null, openOnly: Boolean = false) = repo.invoices(actor(ErpPermission.AR_READ).tenantId, customerId, openOnly)
 
+    suspend fun invoiceByNumber(customerId: UUID, number: String) = repo.invoiceByNumber(actor(ErpPermission.AR_READ).tenantId, customerId, number)
+    suspend fun invoiceBySource(source: String, sourceRef: String) = repo.invoiceBySource(actor(ErpPermission.AR_READ).tenantId, source, sourceRef)
+
     /** Facturas del período (AR_READ), para reportes tributarios. */
     suspend fun invoicesBetween(from: LocalDate, to: LocalDate) = repo.invoicesBetween(actor(ErpPermission.AR_READ).tenantId, from, to)
 

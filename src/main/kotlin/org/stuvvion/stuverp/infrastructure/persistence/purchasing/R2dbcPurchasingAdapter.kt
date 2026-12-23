@@ -70,6 +70,17 @@ class R2dbcPurchasingAdapter(@Qualifier("writeDatabaseClient") private val db: D
         db.sql("INSERT INTO pur_receipts (id, tenant_id, order_id, ref) VALUES (:id, :t, :o, :r) ON CONFLICT (tenant_id, order_id, ref) DO NOTHING")
             .bind("id", UUID.randomUUID()).bind("t", tenantId).bind("o", orderId).bind("r", ref).fetch().awaitRowsUpdated() > 0
 
+    override suspend fun lockOrderCreation(tenantId: UUID) {
+        db.sql("INSERT INTO pur_counters (tenant_id, last_number) VALUES (:t, 0) ON CONFLICT (tenant_id) DO UPDATE SET last_number = pur_counters.last_number").bind("t", tenantId).fetch().awaitRowsUpdated()
+    }
+    override suspend fun pendingByItem(tenantId: UUID) =
+        db.sql("""SELECT l.item_id, SUM(l.quantity - l.received_qty) AS q FROM pur_order_lines l JOIN pur_orders o ON o.id = l.order_id
+                  WHERE o.tenant_id = :t AND o.status IN ('DRAFT','APPROVED','PARTIAL') GROUP BY l.item_id""").bind("t", tenantId).map { r -> r.uuid("item_id") to r.dec("q") }.flow().toList().toMap()
+    override suspend fun lastPurchaseByItem(tenantId: UUID) =
+        db.sql("""SELECT DISTINCT ON (l.item_id) l.item_id, o.supplier_id, l.unit_cost FROM pur_order_lines l JOIN pur_orders o ON o.id = l.order_id JOIN pur_suppliers s ON s.id = o.supplier_id
+                  WHERE o.tenant_id = :t AND o.status <> 'CANCELLED' AND s.active ORDER BY l.item_id, o.number DESC""").bind("t", tenantId)
+            .map { r -> r.uuid("item_id") to (r.uuid("supplier_id") to r.dec("unit_cost")) }.flow().toList().toMap()
+
     override suspend fun insertBill(b: SupplierBill) =
         db.sql("""INSERT INTO pur_bills (id, tenant_id, supplier_id, order_id, number, bill_date, due_date, subtotal, tax, paid, created_by)
                   VALUES (:id, :t, :s, :o, :n, :bd, :dd, :sub, :tax, 0, :c) ON CONFLICT (tenant_id, supplier_id, number) DO NOTHING""")
@@ -77,6 +88,8 @@ class R2dbcPurchasingAdapter(@Qualifier("writeDatabaseClient") private val db: D
             .let { if (b.orderId == null) it.bindNull("o", UUID::class.java) else it.bind("o", b.orderId) }.fetch().awaitRowsUpdated() > 0
     override suspend fun bill(tenantId: UUID, id: UUID, lock: Boolean) =
         db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND id = :id" + if (lock) " FOR UPDATE" else "").bind("t", tenantId).bind("id", id).map(::toBill).awaitOneOrNull()
+    override suspend fun billByNumber(tenantId: UUID, supplierId: UUID, number: String) =
+        db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND supplier_id = :s AND number = :n").bind("t", tenantId).bind("s", supplierId).bind("n", number).map(::toBill).awaitOneOrNull()
     override suspend fun bills(tenantId: UUID, openOnly: Boolean) =
         db.sql("SELECT * FROM pur_bills WHERE tenant_id = :t AND (NOT :o OR paid < subtotal + tax) ORDER BY due_date, number LIMIT 1000").bind("t", tenantId).bind("o", openOnly).map(::toBill).flow().toList()
     override suspend fun billsBetween(tenantId: UUID, from: LocalDate, to: LocalDate) =

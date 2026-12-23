@@ -214,3 +214,10 @@ class DocumentInboxController(private val svc: org.stuvvion.stuverp.core.service
         svc.process(r.items.map { org.stuvvion.stuverp.core.service.intake.InboxItem(it.fileName, it.xml) }, r.expenseAccountCode, r.revenueAccountCode)
     @GetMapping suspend fun recent(@RequestParam(required = false) status: org.stuvvion.stuverp.core.port.output.intake.InboxStatus?, @RequestParam(defaultValue = "100") limit: Int) = svc.recent(status, limit)
 }
+
+// ---------------- Notas de crédito y retenciones ----------------
+@RestController @RequestMapping("/api/v1/tax/adjustments")
+class TaxAdjustmentController(private val svc: org.stuvvion.stuverp.core.service.intake.TaxDocumentService) {
+    @GetMapping suspend fun list(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) from: LocalDate,
+        @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) to: LocalDate) = svc.between(from, to)
+}

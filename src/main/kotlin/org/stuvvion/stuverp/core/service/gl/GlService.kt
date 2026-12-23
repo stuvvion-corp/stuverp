@@ -110,6 +110,9 @@ class GlService(
         return insertEntry(a, date, description.take(500), source, sourceRef, null, jl)
     }
 
+    /** ¿La organización tiene esta cuenta? (contabilidad habilitada). Uso interno de otros módulos. */
+    suspend fun hasAccount(code: String): Boolean = repo.accountByCode(access.currentActor().tenantId, code) != null
+
     /** Reverso: asiento simétrico que referencia al original; solo una vez por original. */
     suspend fun reverse(id: UUID, date: LocalDate, reason: String): JournalEntry {
         val a = actor(ErpPermission.GL_WRITE)

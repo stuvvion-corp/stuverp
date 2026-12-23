@@ -433,3 +433,125 @@ CREATE TABLE IF NOT EXISTS doc_inbox (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_doc_inbox_imported ON doc_inbox (tenant_id, sha256) WHERE status IN ('IMPORTED','ALREADY_IMPORTED');
 CREATE INDEX IF NOT EXISTS ix_doc_inbox_recent ON doc_inbox (tenant_id, created_at DESC);
+
+-- Amplía los tipos de la bandeja en bases ya creadas (repetible).
+ALTER TABLE doc_inbox DROP CONSTRAINT IF EXISTS doc_inbox_kind_check;
+ALTER TABLE doc_inbox ADD CONSTRAINT doc_inbox_kind_check CHECK (kind IN ('SALES_INVOICE','PURCHASE_INVOICE','CREDIT_NOTE','WITHHOLDING','UNKNOWN'));
+
+-- =====================================================================
+-- Notas de crédito y retenciones aplicadas a facturas de venta (AR) o de proveedor (AP). Una fila por comprobante y factura.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS tax_adjustments (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    kind           VARCHAR(12)   NOT NULL CHECK (kind IN ('CREDIT_NOTE','WITHHOLDING')),
+    ar_invoice_id  UUID          REFERENCES ar_invoices (id),
+    ap_bill_id     UUID          REFERENCES pur_bills (id),
+    invoice_number VARCHAR(40)   NOT NULL,
+    number         VARCHAR(40)   NOT NULL,
+    access_key     CHAR(49)      NOT NULL,
+    doc_date       DATE          NOT NULL,
+    amount         NUMERIC(18,2) NOT NULL CHECK (amount >= 0),          -- base (nota de crédito) o renta retenida
+    vat            NUMERIC(18,2) NOT NULL CHECK (vat >= 0),             -- IVA acreditado o retenido
+    created_by     UUID          NOT NULL,
+    CONSTRAINT ux_tax_adjustment UNIQUE (tenant_id, access_key, invoice_number),
+    CONSTRAINT ck_tax_adjustment_target CHECK ((ar_invoice_id IS NULL) <> (ap_bill_id IS NULL)),
+    CONSTRAINT ck_tax_adjustment_total CHECK (amount + vat > 0)
+);
+CREATE INDEX IF NOT EXISTS ix_tax_adjustment_date ON tax_adjustments (tenant_id, doc_date);
+
+-- =====================================================================
+-- Ventas: cotización → pedido → entrega → factura. Toda tabla lleva tenant_id (las líneas, por su pedido).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS so_orders (
+    id          UUID        PRIMARY KEY,
+    tenant_id   UUID        NOT NULL,
+    number      BIGINT      NOT NULL,
+    customer_id UUID        NOT NULL REFERENCES ar_customers (id),
+    order_date  DATE        NOT NULL,
+    valid_until DATE        NOT NULL,
+    status      VARCHAR(12) NOT NULL CHECK (status IN ('QUOTE','CONFIRMED','PARTIAL','DELIVERED','CANCELLED')),
+    created_by  UUID        NOT NULL,
+    invoice_id  UUID        REFERENCES ar_invoices (id),
+    CONSTRAINT ux_so_number UNIQUE (tenant_id, number),
+    CONSTRAINT ux_so_invoice UNIQUE (invoice_id),
+    CONSTRAINT ck_so_valid CHECK (valid_until >= order_date)
+);
+CREATE INDEX IF NOT EXISTS ix_so_status ON so_orders (tenant_id, status, number DESC);
+CREATE TABLE IF NOT EXISTS so_lines (
+    order_id      UUID          NOT NULL REFERENCES so_orders (id),
+    line_no       INT           NOT NULL,
+    item_id       UUID          NOT NULL REFERENCES inv_items (id),
+    quantity      NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    unit_price    NUMERIC(18,4) NOT NULL CHECK (unit_price >= 0),
+    discount_pct  NUMERIC(5,2)  NOT NULL CHECK (discount_pct BETWEEN 0 AND 100),
+    vat_rate      NUMERIC(5,2)  NOT NULL CHECK (vat_rate BETWEEN 0 AND 100),
+    delivered_qty NUMERIC(18,3) NOT NULL DEFAULT 0,
+    PRIMARY KEY (order_id, line_no),
+    CONSTRAINT ck_so_delivered CHECK (delivered_qty >= 0 AND delivered_qty <= quantity)
+);
+CREATE TABLE IF NOT EXISTS so_deliveries (
+    id        UUID        PRIMARY KEY,
+    tenant_id UUID        NOT NULL,
+    order_id  UUID        NOT NULL REFERENCES so_orders (id),
+    ref       VARCHAR(50) NOT NULL,
+    CONSTRAINT ux_so_delivery UNIQUE (tenant_id, order_id, ref)
+);
+CREATE TABLE IF NOT EXISTS so_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- =====================================================================
+-- Producción: recetas, órdenes y reportes. Toda cabecera lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS mfg_boms (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    name       VARCHAR(150)  NOT NULL,
+    item_id    UUID          NOT NULL REFERENCES inv_items (id),
+    output_qty NUMERIC(18,3) NOT NULL CHECK (output_qty > 0),
+    active     BOOLEAN       NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_mfg_bom_name UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS mfg_bom_lines (
+    bom_id    UUID          NOT NULL REFERENCES mfg_boms (id),
+    item_id   UUID          NOT NULL REFERENCES inv_items (id),
+    quantity  NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    scrap_pct NUMERIC(5,2)  NOT NULL DEFAULT 0 CHECK (scrap_pct BETWEEN 0 AND 100),
+    PRIMARY KEY (bom_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS mfg_orders (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    number     BIGINT        NOT NULL,
+    bom_id     UUID          NOT NULL REFERENCES mfg_boms (id),
+    item_id    UUID          NOT NULL REFERENCES inv_items (id),
+    quantity   NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    produced   NUMERIC(18,3) NOT NULL DEFAULT 0,
+    due_date   DATE          NOT NULL,
+    status     VARCHAR(20)   NOT NULL CHECK (status IN ('PLANNED','RELEASED','IN_PROGRESS','DONE','CANCELLED')),
+    created_by UUID          NOT NULL,
+    created_at TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_mfg_order_number UNIQUE (tenant_id, number),
+    CONSTRAINT ck_mfg_produced CHECK (produced >= 0 AND produced <= quantity)
+);
+CREATE TABLE IF NOT EXISTS mfg_order_lines (
+    order_id UUID          NOT NULL REFERENCES mfg_orders (id),
+    item_id  UUID          NOT NULL REFERENCES inv_items (id),
+    required NUMERIC(18,3) NOT NULL CHECK (required > 0),
+    consumed NUMERIC(18,3) NOT NULL DEFAULT 0,
+    PRIMARY KEY (order_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS mfg_reports (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    order_id        UUID          NOT NULL REFERENCES mfg_orders (id),
+    ref             VARCHAR(20)   NOT NULL,
+    quantity        NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    material_cost   NUMERIC(18,2) NOT NULL,
+    conversion_cost NUMERIC(18,2) NOT NULL,
+    unit_cost       NUMERIC(18,4) NOT NULL,
+    report_date     DATE          NOT NULL,
+    created_by      UUID          NOT NULL,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_mfg_report UNIQUE (tenant_id, order_id, ref)
+);
+CREATE TABLE IF NOT EXISTS mfg_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);

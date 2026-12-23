@@ -182,6 +182,8 @@ class PurchasingService(
 
     suspend fun bills(openOnly: Boolean = false) = repo.bills(actor(ErpPermission.PUR_READ).tenantId, openOnly)
 
+    suspend fun billByNumber(supplierId: UUID, number: String) = repo.billByNumber(actor(ErpPermission.PUR_READ).tenantId, supplierId, number)
+
     /** Facturas de proveedor del período (PUR_READ), para reportes tributarios. */
     suspend fun billsBetween(from: LocalDate, to: LocalDate) = repo.billsBetween(actor(ErpPermission.PUR_READ).tenantId, from, to)
 

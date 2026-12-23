@@ -31,7 +31,7 @@ class PurchaseIntakeService(
         access.require(ErpPermission.PUR_READ)
         val inv = SriInvoiceParser.parse(xml)
         val sup = purchasing.suppliers().firstOrNull { it.ruc == inv.supplierRuc }
-        val dup = sup != null && purchasing.bills().any { it.supplierId == sup.id && it.number == inv.number }
+        val dup = sup != null && purchasing.billByNumber(sup.id, inv.number) != null
         return IntakePreview(inv, sup != null, dup, inv.authorized && !dup && inv.total.compareTo(inv.subtotal + inv.vat) == 0)
     }
 
@@ -51,7 +51,7 @@ class PurchaseIntakeService(
         } catch (e: GlConflictException) {
             // La factura ya estaba registrada (reintento o carga repetida): no se duplica y no es un error.
             val sup = purchasing.suppliers().firstOrNull { it.ruc == inv.supplierRuc } ?: throw e
-            val existing = purchasing.bills().firstOrNull { it.supplierId == sup.id && it.number == inv.number } ?: throw e
+            val existing = purchasing.billByNumber(sup.id, inv.number) ?: throw e
             IntakeResult(IntakeStatus.ALREADY_IMPORTED, sup, existing, inv)
         }
     }

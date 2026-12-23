@@ -3,7 +3,7 @@ package org.stuvvion.stuverp.core.port.output.intake
 import java.time.Instant
 import java.util.UUID
 
-enum class InboxKind { SALES_INVOICE, PURCHASE_INVOICE, UNKNOWN }
+enum class InboxKind { SALES_INVOICE, PURCHASE_INVOICE, CREDIT_NOTE, WITHHOLDING, UNKNOWN }
 enum class InboxStatus { IMPORTED, ALREADY_IMPORTED, DUPLICATE_FILE, NEEDS_REVIEW, FAILED }
 
 data class InboxEntry(val id: UUID, val tenantId: UUID, val sha256: String, val fileName: String, val kind: InboxKind, val status: InboxStatus,

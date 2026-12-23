@@ -35,8 +35,14 @@ class InMemoryPurchasing : PurchasingRepositoryPort {
     override suspend fun addReceived(orderId: UUID, lineNo: Int, qty: BigDecimal) { val p = pos[orderId]!!; pos[orderId] = p.copy(lines = p.lines.map { if (it.lineNo == lineNo) it.copy(receivedQty = it.receivedQty + qty) else it }) }
     override suspend fun addBilled(orderId: UUID, subtotal: BigDecimal) { pos[orderId] = pos[orderId]!!.let { it.copy(billedSubtotal = it.billedSubtotal + subtotal) } }
     override suspend fun registerReceipt(tenantId: UUID, orderId: UUID, ref: String) = receipts.add(Triple(tenantId, orderId, ref))
+    override suspend fun lockOrderCreation(tenantId: UUID) = Unit
+    override suspend fun pendingByItem(tenantId: UUID) = pos.values.filter { it.tenantId == tenantId && it.status in setOf(PoStatus.DRAFT, PoStatus.APPROVED, PoStatus.PARTIAL) }.flatMap { it.lines }
+        .groupBy { it.itemId }.mapValues { (_, l) -> l.fold(BigDecimal.ZERO) { s, x -> s + x.pending } }
+    override suspend fun lastPurchaseByItem(tenantId: UUID) = pos.values.filter { it.tenantId == tenantId && it.status != PoStatus.CANCELLED }.sortedBy { it.number }
+        .flatMap { o -> o.lines.map { it.itemId to (o.supplierId to it.unitCost) } }.toMap()
     override suspend fun insertBill(b: SupplierBill) = if (billsM.values.any { it.tenantId == b.tenantId && it.supplierId == b.supplierId && it.number == b.number }) false else { billsM[b.id] = b; true }
     override suspend fun bill(tenantId: UUID, id: UUID, lock: Boolean) = billsM[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun billByNumber(tenantId: UUID, supplierId: UUID, number: String) = billsM.values.firstOrNull { it.tenantId == tenantId && it.supplierId == supplierId && it.number == number }
     override suspend fun bills(tenantId: UUID, openOnly: Boolean) = billsM.values.filter { it.tenantId == tenantId && (!openOnly || it.outstanding.signum() > 0) }
     override suspend fun billsBetween(tenantId: UUID, from: LocalDate, to: LocalDate) = billsM.values.filter { it.tenantId == tenantId && it.billDate in from..to }
     override suspend fun setBillPaid(tenantId: UUID, id: UUID, paid: BigDecimal) { billsM[id] = billsM[id]!!.copy(paid = paid) }
