@@ -1,5 +1,11 @@
 package org.stuvvion.stuverp
 
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.r2dbc.core.DatabaseClient
+import org.stuvvion.stuverp.core.saas.TenantContextHolder
+import reactor.core.publisher.Mono
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.RSASSASigner
@@ -147,6 +153,23 @@ class StuverpApplicationTests {
 
         has(get("/api/v1/command-center", t).body(), "\"inventoryValue\":10.00", "\"code\":\"PO_DRAFT\"")
         has(get("/api/v1/command-center", stranger).body(), "\"tasks\":[]")
+    }
+
+    @Autowired @Qualifier("writeDatabaseClient") lateinit var db: DatabaseClient
+
+    @Test
+    fun `la base de datos aisla cada organizacion aunque la consulta no filtre`() {
+        val a = UUID.randomUUID(); val b = UUID.randomUUID()
+        fun <T : Any> Mono<T>.asTenant(t: UUID): T? = contextWrite { it.put(TenantContextHolder.TENANT_ID_KEY, t.toString()) }.block()
+        fun insert(t: UUID, code: String) = db.sql("INSERT INTO inv_warehouses (id, tenant_id, code, name) VALUES (:i, :t, :c, :c)")
+            .bind("i", UUID.randomUUID()).bind("t", t).bind("c", code).fetch().rowsUpdated()
+        val visible = db.sql("SELECT string_agg(code, ',') AS c FROM inv_warehouses WHERE code LIKE 'RLS%'").map { r -> r.get("c", String::class.java) ?: "" }.one()
+        insert(a, "RLSA").asTenant(a); insert(b, "RLSB").asTenant(b)
+        // Varias vueltas: las conexiones se reutilizan y ninguna debe arrastrar la organización anterior.
+        repeat(20) { assertEquals("RLSA", visible.asTenant(a)); assertEquals("RLSB", visible.asTenant(b)) }
+        assertThrows(Exception::class.java) { insert(b, "RLSX").asTenant(a) }
+        assertEquals(0L, db.sql("UPDATE inv_warehouses SET name = 'x' WHERE code = 'RLSB'").fetch().rowsUpdated().asTenant(a))
+        assertEquals(setOf("RLSA", "RLSB"), visible.block()!!.split(",").toSet())
     }
 
     @Test
