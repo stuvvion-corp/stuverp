@@ -352,3 +352,30 @@ CREATE TABLE IF NOT EXISTS obs_requests (
 );
 CREATE INDEX IF NOT EXISTS ix_obs_requests_tenant_time ON obs_requests (tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_obs_requests_time ON obs_requests (created_at);
+
+-- =====================================================================
+-- Estructura corporativa: empresas legales (con matriz opcional para holdings) y sucursales. Toda tabla lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS org_legal_entities (
+    id           UUID         PRIMARY KEY,
+    tenant_id    UUID         NOT NULL,
+    code         VARCHAR(20)  NOT NULL,
+    legal_name   VARCHAR(200) NOT NULL,
+    tax_id       VARCHAR(20)  NOT NULL,
+    country_code CHAR(2)      NOT NULL,
+    currency     CHAR(3)      NOT NULL,
+    parent_id    UUID         REFERENCES org_legal_entities (id),
+    active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_org_entity_code UNIQUE (tenant_id, code),
+    CONSTRAINT ux_org_entity_tax UNIQUE (tenant_id, country_code, tax_id),
+    CONSTRAINT ck_org_entity_parent CHECK (parent_id IS NULL OR parent_id <> id)
+);
+CREATE TABLE IF NOT EXISTS org_branches (
+    id              UUID         PRIMARY KEY,
+    tenant_id       UUID         NOT NULL,
+    legal_entity_id UUID         NOT NULL REFERENCES org_legal_entities (id),
+    code            VARCHAR(20)  NOT NULL,
+    name            VARCHAR(200) NOT NULL,
+    active          BOOLEAN      NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_org_branch UNIQUE (legal_entity_id, code)
+);
