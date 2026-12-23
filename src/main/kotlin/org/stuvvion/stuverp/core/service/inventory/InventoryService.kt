@@ -11,6 +11,7 @@ import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
 import org.stuvvion.stuverp.core.port.output.inventory.InventoryRepositoryPort
 import org.stuvvion.stuverp.core.service.gl.GlService
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -18,6 +19,8 @@ import java.util.UUID
 private const val INVENTORY = "1.1.4.01"
 
 data class StockView(val item: InvItem, val warehouse: InvWarehouse, val quantity: BigDecimal, val avgCost: BigDecimal, val value: BigDecimal, val belowMinimum: Boolean)
+/** Resultado de transformar insumos en un producto: costo de materiales, conversión y costo unitario real. */
+data class Transformation(val materialCost: BigDecimal, val conversionCost: BigDecimal, val unitCost: BigDecimal, val output: InvMovement)
 data class Valuation(val lines: List<StockView>, val totalValue: BigDecimal)
 
 /**
@@ -74,6 +77,18 @@ class InventoryService(
         return move(MovementType.ISSUE, itemId, warehouseId, qty, null, date, reference, source, sourceRef, null)
     }
 
+    /** Saldo inicial de migración: una sola vez por ítem y bodega, y solo si aún no tuvo movimientos. Devuelve false si ya estaba cargado. */
+    suspend fun openingBalance(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, offsetAccountCode: String): Boolean {
+        InvRules.requireQty(qty); InvRules.requireCost(unitCost)
+        val a = actor(); val ref = "open:$itemId:$warehouseId"
+        return uow.inTransaction {
+            repo.lockStock(a.tenantId, itemId, warehouseId)
+            if (repo.movementBySource(a.tenantId, "OPENING", ref) != null) return@inTransaction false
+            if (repo.kardex(a.tenantId, itemId, warehouseId, LocalDate.of(2000, 1, 1), LocalDate.now().plusDays(31), 1).isNotEmpty()) throw GlValidationException("el ítem ya tiene movimientos en esa bodega: use un ajuste por conteo")
+            move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, "Saldo inicial", "OPENING", ref, null, a, offsetAccountCode); true
+        }
+    }
+
     /** Traslado entre bodegas: sale al costo promedio de origen y entra a ese mismo costo (el valor total se conserva). */
     suspend fun transfer(itemId: UUID, fromWh: UUID, toWh: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, sourceRef: String? = null): Pair<InvMovement, InvMovement> {
         InvRules.requireQty(qty)
@@ -107,6 +122,33 @@ class InventoryService(
         }
     }
 
+    /**
+     * Transformación: consume [inputs] y da entrada a [outputQty] del terminado al costo real (materiales + conversión), todo o nada.
+     * Materiales y terminado viven en la misma cuenta de inventario: al mayor solo va el costo de conversión absorbido (Cr [absorptionAccount]) y el redondeo.
+     */
+    suspend fun transform(warehouseId: UUID, inputs: Map<UUID, BigDecimal>, outputItemId: UUID, outputQty: BigDecimal, conversionCost: BigDecimal, absorptionAccount: String?,
+                          date: LocalDate, reference: String, sourceRef: String): Transformation {
+        InvRules.requireQty(outputQty); inputs.values.forEach { InvRules.requireQty(it, "consumo") }
+        if (conversionCost.signum() < 0 || conversionCost.scale() > 2) throw GlValidationException("costo de conversión inválido (máx. 2 decimales)")
+        if (conversionCost.signum() > 0 && absorptionAccount == null) throw GlValidationException("indique la cuenta que absorbe el costo de conversión")
+        if (outputItemId in inputs) throw GlValidationException("el producto terminado no puede ser su propio insumo")
+        val a = actor()
+        return uow.inTransaction {
+            (inputs.keys + outputItemId).sorted().forEach { repo.lockStock(a.tenantId, it, warehouseId) } // orden fijo: sin interbloqueos
+            val materials = inputs.toSortedMap().map { (i, q) -> apply(a, MovementType.ISSUE, i, warehouseId, q, null, date, reference, "MFG", "$sourceRef:in:$i", null, ledger = false).totalCost.abs() }
+                .fold(BigDecimal.ZERO) { s, v -> s + v }
+            val unit = (materials + conversionCost).divide(outputQty, 4, RoundingMode.HALF_UP)
+            val out = apply(a, MovementType.RECEIPT, outputItemId, warehouseId, outputQty, unit, date, reference, "MFG", "$sourceRef:out", null, ledger = false)
+            val net = out.totalCost - materials; val rounding = conversionCost - net; val z = BigDecimal.ZERO
+            fun line(code: String, signed: BigDecimal) = code to if (signed.signum() >= 0) signed to z else z to signed.negate()
+            val lines = listOf(line(INVENTORY, net), line(absorptionAccount ?: "5.2.6", conversionCost.negate()), line("5.2.6", rounding)).filter { it.second.first.signum() + it.second.second.signum() > 0 }
+            if (lines.isNotEmpty() && gl.hasAccount(INVENTORY)) {
+                gl.postAutomatic(date, "Producción $reference", "MFG", sourceRef, lines) ?: throw GlValidationException("la cuenta de absorción $absorptionAccount no existe en el plan de cuentas")
+            }
+            Transformation(materials, conversionCost, unit, out)
+        }
+    }
+
     private suspend fun move(type: MovementType, itemId: UUID, whId: UUID, qty: BigDecimal, unitCost: BigDecimal?, date: LocalDate, reference: String?, source: String,
                              sourceRef: String?, transferId: UUID?, actor: Actor? = null, offset: String? = null): InvMovement {
         val a = actor ?: actor()
@@ -119,7 +161,7 @@ class InventoryService(
     }
 
     private suspend fun apply(a: Actor, type: MovementType, itemId: UUID, whId: UUID, rawQty: BigDecimal, rawCost: BigDecimal?, date: LocalDate, ref: String?, src: String,
-                              sref: String?, transferId: UUID?, offset: String? = null): InvMovement {
+                              sref: String?, transferId: UUID?, offset: String? = null, ledger: Boolean = true): InvMovement {
         val qty = rawQty.setScale(3); val unitCost = rawCost?.setScale(4) // escala fija: la BD y los reportes ven siempre 3 y 4 decimales
         if (sref != null) repo.movementBySource(a.tenantId, src, sref)?.let { return it } // idempotente
         val item = repo.item(a.tenantId, itemId) ?: throw GlNotFoundException("Ítem no existe")
@@ -132,7 +174,7 @@ class InventoryService(
         val m = InvMovement(UUID.randomUUID(), a.tenantId, repo.nextMovementNumber(a.tenantId), itemId, whId, type, signed, cost, InvRules.value(signed, cost), date, ref, src, sref, transferId, a.userId, Instant.now())
         repo.saveStock(a.tenantId, next)
         repo.insertMovement(m)
-        postToLedger(m, item, offset)
+        if (ledger) postToLedger(m, item, offset)
         log(a, "INV_${type.name}", m.id, mapOf("number" to m.number, "item" to item.sku, "qty" to signed.toPlainString()))
         return m
     }

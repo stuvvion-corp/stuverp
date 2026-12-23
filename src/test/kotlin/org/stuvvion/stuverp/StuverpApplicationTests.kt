@@ -133,6 +133,28 @@ class StuverpApplicationTests {
         has(post("/api/v1/purchasing/replenishment?date=$today", t), "\"status\":\"DRAFT\"", supplier)
         assertEquals("[]", get("/api/v1/purchasing/replenishment", t).body())
         has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
+
+        // Produce 1 terminado con las 2 unidades que quedan; el costo es material (8.00) + conversión (2.00).
+        has(post("/api/v1/intake/bulk/ITEMS", t, "{\"csv\":\"sku,nombre,unidad\\nF1,Terminado,UN\\nA1,Repetido,UN\"}"), "\"imported\":1", "\"alreadyExisting\":1")
+        val made = Regex("\"id\":\"([^\"]+)\"[^}]*\"sku\":\"F1\"").find(get("/api/v1/inventory/items", t).body())!!.groupValues[1]
+        val bom = id(post("/api/v1/manufacturing/boms", t, "{\"name\":\"Kit\",\"itemId\":\"$made\",\"lines\":[{\"itemId\":\"$item\",\"quantity\":2}]}", 201))
+        val op = "/api/v1/manufacturing/orders/" + id(post("/api/v1/manufacturing/orders", t, "{\"bomId\":\"$bom\",\"quantity\":1,\"dueDate\":\"$today\"}", 201))
+        post("$op/release", t)
+        val report = "{\"ref\":\"T1\",\"warehouseId\":\"$wh\",\"quantity\":1,\"date\":\"$today\",\"conversionCost\":2,\"absorptionAccount\":\"5.2.1\"}"
+        has(post("$op/reports", t, report, 201), "\"unitCost\":10.0000"); post("$op/reports", t, report, 201)
+        has(get(op, t).body(), "\"status\":\"DONE\""); assertEquals(404, get(op, stranger).statusCode())
+        has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
+
+        has(get("/api/v1/command-center", t).body(), "\"inventoryValue\":10.00", "\"code\":\"PO_DRAFT\"")
+        has(get("/api/v1/command-center", stranger).body(), "\"tasks\":[]")
+    }
+
+    @Test
+    fun `la API heredada sin control de acceso esta retirada`() {
+        val t = token()
+        listOf("invoices", "companies", "providers", "customers", "auth/users/${UUID.randomUUID()}", "management/analytics/dashboard", "banking/accounts", "collection/aging").forEach {
+            assertEquals(410, get("/api/v1/$it", t).statusCode(), it)
+        }
     }
 
     companion object {

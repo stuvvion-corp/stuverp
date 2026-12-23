@@ -3,7 +3,7 @@ package org.stuvvion.stuverp.core.model.erp
 import java.time.Instant
 import java.util.UUID
 
-enum class ErpPermission { GL_READ, GL_WRITE, GL_CLOSE, BANK_READ, BANK_WRITE, INV_READ, INV_WRITE, PUR_READ, PUR_WRITE, PUR_APPROVE, PUR_RECEIVE, PUR_PAY, AR_READ, AR_WRITE, AR_COLLECT, FA_READ, FA_WRITE, FA_DEPRECIATE, BUD_READ, BUD_WRITE, BUD_APPROVE, ORG_READ, ORG_WRITE, WF_READ, WF_SUBMIT, WF_ADMIN, ACCESS_ADMIN }
+enum class ErpPermission { GL_READ, GL_WRITE, GL_CLOSE, BANK_READ, BANK_WRITE, INV_READ, INV_WRITE, PUR_READ, PUR_WRITE, PUR_APPROVE, PUR_RECEIVE, PUR_PAY, AR_READ, AR_WRITE, AR_COLLECT, FA_READ, FA_WRITE, FA_DEPRECIATE, BUD_READ, BUD_WRITE, BUD_APPROVE, ORG_READ, ORG_WRITE, WF_READ, WF_SUBMIT, WF_ADMIN, MFG_READ, MFG_WRITE, ACCESS_ADMIN }
 
 /** Roles con separación de funciones: quien registra no cierra períodos; quien maneja bodega no asienta; el auditor solo lee. */
 enum class ErpRole(val permissions: Set<ErpPermission>) {
@@ -15,7 +15,9 @@ enum class ErpRole(val permissions: Set<ErpPermission>) {
     PURCHASER(setOf(ErpPermission.PUR_READ, ErpPermission.PUR_WRITE, ErpPermission.INV_READ, ErpPermission.WF_READ, ErpPermission.WF_SUBMIT)),
     /** Vende y registra facturas de venta; NO cobra (separación de funciones). */
     SALES(setOf(ErpPermission.AR_READ, ErpPermission.AR_WRITE, ErpPermission.WF_READ, ErpPermission.WF_SUBMIT)),
-    ERP_AUDITOR(setOf(ErpPermission.GL_READ, ErpPermission.BANK_READ, ErpPermission.INV_READ, ErpPermission.PUR_READ, ErpPermission.AR_READ, ErpPermission.FA_READ, ErpPermission.BUD_READ, ErpPermission.ORG_READ, ErpPermission.WF_READ)),
+    /** Planifica y reporta producción (consume y da entrada a inventario). */
+    PRODUCTION_MANAGER(setOf(ErpPermission.MFG_READ, ErpPermission.MFG_WRITE, ErpPermission.INV_READ, ErpPermission.INV_WRITE, ErpPermission.WF_READ, ErpPermission.WF_SUBMIT)),
+    ERP_AUDITOR(setOf(ErpPermission.MFG_READ, ErpPermission.GL_READ, ErpPermission.BANK_READ, ErpPermission.INV_READ, ErpPermission.PUR_READ, ErpPermission.AR_READ, ErpPermission.FA_READ, ErpPermission.BUD_READ, ErpPermission.ORG_READ, ErpPermission.WF_READ)),
 }
 
 data class ErpRoleGrant(val tenantId: UUID, val userId: UUID, val role: ErpRole, val grantedBy: UUID, val grantedAt: Instant)

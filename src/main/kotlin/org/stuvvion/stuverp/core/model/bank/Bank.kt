@@ -69,6 +69,17 @@ object BankRules {
         }
     }
 
+    /** CSV genérico con cabecera (sin distinguir mayúsculas ni tildes): una fila por mapa columna → valor. Admite comillas; no saltos de línea dentro de un campo. */
+    fun table(csv: String, required: List<String>, maxRows: Int): List<Map<String, String>> {
+        val rows = csv.removePrefix("\uFEFF").lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.map(::splitCsv).toList()
+        if (rows.size < 2) throw GlValidationException("el archivo no tiene filas")
+        if (rows.size - 1 > maxRows) throw GlValidationException("máximo $maxRows filas por archivo")
+        val header = rows[0].map { h -> java.text.Normalizer.normalize(h.trim().lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "") }
+        val missing = required - header.toSet()
+        if (missing.isNotEmpty()) throw GlValidationException("faltan columnas: ${missing.joinToString()}")
+        return rows.drop(1).map { r -> header.indices.associate { header[it] to (r.getOrNull(it)?.trim() ?: "") } }
+    }
+
     private fun parseDate(s: String): LocalDate? = DATES.firstNotNullOfOrNull { runCatching { LocalDate.parse(s, it) }.getOrNull() }
     private fun money(s: String, n: Int, allowEmpty: Boolean = false): BigDecimal {
         if (s.isEmpty()) { if (allowEmpty) return BigDecimal.ZERO; throw GlValidationException("línea $n: importe vacío") }

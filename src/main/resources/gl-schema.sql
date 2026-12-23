@@ -498,3 +498,60 @@ CREATE TABLE IF NOT EXISTS so_deliveries (
     CONSTRAINT ux_so_delivery UNIQUE (tenant_id, order_id, ref)
 );
 CREATE TABLE IF NOT EXISTS so_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- =====================================================================
+-- Producción: recetas, órdenes y reportes. Toda cabecera lleva tenant_id.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS mfg_boms (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    name       VARCHAR(150)  NOT NULL,
+    item_id    UUID          NOT NULL REFERENCES inv_items (id),
+    output_qty NUMERIC(18,3) NOT NULL CHECK (output_qty > 0),
+    active     BOOLEAN       NOT NULL DEFAULT TRUE,
+    CONSTRAINT ux_mfg_bom_name UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS mfg_bom_lines (
+    bom_id    UUID          NOT NULL REFERENCES mfg_boms (id),
+    item_id   UUID          NOT NULL REFERENCES inv_items (id),
+    quantity  NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    scrap_pct NUMERIC(5,2)  NOT NULL DEFAULT 0 CHECK (scrap_pct BETWEEN 0 AND 100),
+    PRIMARY KEY (bom_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS mfg_orders (
+    id         UUID          PRIMARY KEY,
+    tenant_id  UUID          NOT NULL,
+    number     BIGINT        NOT NULL,
+    bom_id     UUID          NOT NULL REFERENCES mfg_boms (id),
+    item_id    UUID          NOT NULL REFERENCES inv_items (id),
+    quantity   NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    produced   NUMERIC(18,3) NOT NULL DEFAULT 0,
+    due_date   DATE          NOT NULL,
+    status     VARCHAR(20)   NOT NULL CHECK (status IN ('PLANNED','RELEASED','IN_PROGRESS','DONE','CANCELLED')),
+    created_by UUID          NOT NULL,
+    created_at TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_mfg_order_number UNIQUE (tenant_id, number),
+    CONSTRAINT ck_mfg_produced CHECK (produced >= 0 AND produced <= quantity)
+);
+CREATE TABLE IF NOT EXISTS mfg_order_lines (
+    order_id UUID          NOT NULL REFERENCES mfg_orders (id),
+    item_id  UUID          NOT NULL REFERENCES inv_items (id),
+    required NUMERIC(18,3) NOT NULL CHECK (required > 0),
+    consumed NUMERIC(18,3) NOT NULL DEFAULT 0,
+    PRIMARY KEY (order_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS mfg_reports (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    order_id        UUID          NOT NULL REFERENCES mfg_orders (id),
+    ref             VARCHAR(20)   NOT NULL,
+    quantity        NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    material_cost   NUMERIC(18,2) NOT NULL,
+    conversion_cost NUMERIC(18,2) NOT NULL,
+    unit_cost       NUMERIC(18,4) NOT NULL,
+    report_date     DATE          NOT NULL,
+    created_by      UUID          NOT NULL,
+    created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+    CONSTRAINT ux_mfg_report UNIQUE (tenant_id, order_id, ref)
+);
+CREATE TABLE IF NOT EXISTS mfg_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
