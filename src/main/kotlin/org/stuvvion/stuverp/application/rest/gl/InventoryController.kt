@@ -193,3 +193,12 @@ class PurchaseIntakeController(private val svc: org.stuvvion.stuverp.core.servic
     @PostMapping("/preview") suspend fun preview(@Valid @RequestBody r: IntakeXmlRequest) = svc.preview(r.xml)
     @PostMapping("/import") suspend fun import(@Valid @RequestBody r: IntakeImportRequest) = svc.importBill(r.xml, r.expenseAccountCode)
 }
+
+// ---------------- Carga automática de facturas emitidas (XML autorizado) a cartera ----------------
+data class SalesIntakeImportRequest(@field:NotBlank @field:Size(max = 2_000_000) val xml: String, @field:Pattern(regexp = "^[0-9.]{1,20}$") val revenueAccountCode: String = "4.1")
+
+@RestController @RequestMapping("/api/v1/intake/sales")
+class SalesIntakeController(private val svc: org.stuvvion.stuverp.core.service.intake.SalesIntakeService) {
+    @PostMapping("/preview") suspend fun preview(@Valid @RequestBody r: IntakeXmlRequest) = svc.preview(r.xml)
+    @PostMapping("/import") suspend fun import(@Valid @RequestBody r: SalesIntakeImportRequest) = svc.importInvoice(r.xml, r.revenueAccountCode)
+}

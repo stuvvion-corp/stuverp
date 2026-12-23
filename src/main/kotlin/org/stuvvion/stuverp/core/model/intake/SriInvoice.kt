@@ -18,6 +18,8 @@ data class SriInvoice(
     /** Solo true si el XML trae el sobre `autorizacion` con estado AUTORIZADO. */
     val authorized: Boolean, val authorizationNumber: String?,
     val warnings: List<String>,
+    /** Código SRI del comprador (04 RUC, 05 cédula, 06 pasaporte, 07 consumidor final, 08 exterior) y su razón social. */
+    val buyerIdType: String? = null, val buyerName: String? = null,
 )
 
 object SriInvoiceParser {
@@ -49,7 +51,8 @@ object SriInvoiceParser {
         val other = total - subtotal - vat
         if (other.signum() != 0) warnings += "El total difiere del subtotal más IVA en ${other.toPlainString()} (otros impuestos, propinas o descuentos): revisar antes de contabilizar."
         if (!key.startsWith(date.format(DateTimeFormatter.ofPattern("ddMMuuuu"))) || key.substring(10, 23) != ruc) warnings += "La clave de acceso no coincide con la fecha o el RUC del emisor."
-        return SriInvoice(ruc, req(trib, "razonSocial"), number, key, date, text(info, "identificacionComprador"), subtotal, vat, total, authorized, authNumber, warnings)
+        return SriInvoice(ruc, req(trib, "razonSocial"), number, key, date, text(info, "identificacionComprador"), subtotal, vat, total, authorized, authNumber, warnings,
+            text(info, "tipoIdentificacionComprador"), text(info, "razonSocialComprador"))
     }
 
     private fun read(xml: String): org.w3c.dom.Document = try {
