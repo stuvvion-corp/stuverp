@@ -36,6 +36,7 @@ class PurchasingService(
     private val gl: GlService,
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
+    private val approvals: org.stuvvion.stuverp.core.port.output.approval.ApprovalGate,
 ) {
     private data class Actor(val userId: UUID, val tenantId: UUID)
     private suspend fun actor(p: ErpPermission): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
@@ -81,6 +82,7 @@ class PurchasingService(
             val po = repo.order(a.tenantId, id, true) ?: throw GlNotFoundException("Orden no existe")
             if (po.status != PoStatus.DRAFT) throw GlConflictException("solo se aprueban órdenes en borrador (actual: ${po.status})")
             if (po.createdBy == a.userId) throw GlForbiddenException("quien creó la orden no puede aprobarla")
+            approvals.requireApproved(a.tenantId, "PURCHASE_ORDER", id, po.total)
             repo.setOrderStatus(a.tenantId, id, PoStatus.APPROVED, a.userId)
             log(a, "PUR_ORDER_APPROVED", "PUR_ORDER", id, mapOf("number" to po.number)); po.copy(status = PoStatus.APPROVED, approvedBy = a.userId)
         }

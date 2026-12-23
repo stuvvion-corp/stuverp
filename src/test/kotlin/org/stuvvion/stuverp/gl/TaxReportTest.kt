@@ -27,7 +27,7 @@ class TaxReportTest {
     private val audit = InMemoryAudit(); private val access = erpAccess(principal, InMemoryErpGrants(), audit)
     private val gl = GlService(access, InMemoryGl(), audit, DirectUnitOfWork, Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC))
     private val inv = InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl)
-    private val pur = PurchasingService(access, InMemoryPurchasing(), inv, gl, audit, DirectUnitOfWork)
+    private val pur = PurchasingService(access, InMemoryPurchasing(), inv, gl, audit, DirectUnitOfWork, org.stuvvion.stuverp.core.port.output.approval.ApprovalGate.None)
     private val ar = ReceivablesService(access, InMemoryReceivables(), gl, audit, DirectUnitOfWork)
     private val tax = TaxReportService(gl, ar, pur)
 

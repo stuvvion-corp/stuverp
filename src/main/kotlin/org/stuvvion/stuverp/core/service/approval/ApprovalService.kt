@@ -7,6 +7,7 @@ import org.stuvvion.stuverp.core.model.erp.ErpPermission
 import org.stuvvion.stuverp.core.model.erp.ErpRole
 import org.stuvvion.stuverp.core.model.gl.*
 import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
+import org.stuvvion.stuverp.core.port.output.approval.ApprovalGate
 import org.stuvvion.stuverp.core.port.output.approval.ApprovalRepositoryPort
 import org.stuvvion.stuverp.core.port.output.hr.HrAuditPort
 import org.stuvvion.stuverp.core.port.output.hr.HrUnitOfWork
@@ -28,7 +29,7 @@ class ApprovalService(
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
     @Qualifier("glClock") private val clock: Clock,
-) {
+) : ApprovalGate {
     private suspend fun log(userId: UUID, tenantId: UUID, action: String, id: UUID, after: Map<String, Any?>) =
         audit.record(HrAuditEvent(UUID.randomUUID(), tenantId, userId, action, "APPROVAL", id, null, after, Instant.now(clock)))
 
@@ -116,4 +117,11 @@ class ApprovalService(
 
     suspend fun list(status: ApprovalStatus?, documentType: String?): List<ApprovalRequest> =
         repo.requests(access.require(ErpPermission.WF_READ).tenantId, status, documentType?.let { ApprovalRules.type(it) }, 200)
+
+    override suspend fun requireApproved(tenantId: UUID, documentType: String, documentId: UUID, amount: BigDecimal) {
+        val type = ApprovalRules.type(documentType)
+        if (repo.rules(tenantId, type).none { amount >= it.minAmount }) return
+        val latest = repo.latestFor(tenantId, type, documentId)
+        if (latest == null || latest.status != ApprovalStatus.APPROVED) throw GlConflictException("Requiere aprobación configurada ($type): envíela en /api/v1/approvals y espere su aprobación")
+    }
 }
