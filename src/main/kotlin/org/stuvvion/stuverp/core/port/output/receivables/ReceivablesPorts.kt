@@ -13,6 +13,7 @@ interface ReceivablesRepositoryPort {
     suspend fun insertInvoice(i: SalesInvoice): Boolean
     suspend fun invoiceBySource(tenantId: UUID, source: String, sourceRef: String): SalesInvoice?
     suspend fun invoice(tenantId: UUID, id: UUID, lock: Boolean): SalesInvoice?
+    suspend fun invoiceByNumber(tenantId: UUID, customerId: UUID, number: String): SalesInvoice?
     suspend fun invoices(tenantId: UUID, customerId: UUID?, openOnly: Boolean): List<SalesInvoice>
     /** Facturas emitidas en el rango (sin tope de 1000): base de los reportes tributarios. */
     suspend fun invoicesBetween(tenantId: UUID, from: java.time.LocalDate, to: java.time.LocalDate): List<SalesInvoice>

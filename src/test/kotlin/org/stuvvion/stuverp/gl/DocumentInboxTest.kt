@@ -36,10 +36,12 @@ class DocumentInboxTest {
     private val audit = InMemoryAudit(); private val access = erpAccess(principal, InMemoryErpGrants(), audit)
     private val clock = Clock.fixed(Instant.parse("2026-12-22T15:00:00Z"), ZoneOffset.UTC)
     private val gl = GlService(access, InMemoryGl(), audit, DirectUnitOfWork, clock)
-    private val ar = ReceivablesService(access, InMemoryReceivables(), gl, audit, DirectUnitOfWork)
-    private val pur = PurchasingService(access, InMemoryPurchasing(), InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl), gl, audit, DirectUnitOfWork, ApprovalGate.None)
+    private val arRepo = InMemoryReceivables(); private val purRepo = InMemoryPurchasing()
+    private val ar = ReceivablesService(access, arRepo, gl, audit, DirectUnitOfWork)
+    private val pur = PurchasingService(access, purRepo, InventoryService(access, InMemoryInventory(), audit, DirectUnitOfWork, gl), gl, audit, DirectUnitOfWork, ApprovalGate.None)
     private val orgRepo = InMemoryOrg(); private val inboxRepo = InMemoryInbox()
-    private val svc = DocumentInboxService(access, SalesIntakeService(access, ar, orgRepo, DirectUnitOfWork), PurchaseIntakeService(access, pur, DirectUnitOfWork), orgRepo, inboxRepo, clock)
+    private val svc = DocumentInboxService(access, SalesIntakeService(access, ar, orgRepo, DirectUnitOfWork), PurchaseIntakeService(access, pur, DirectUnitOfWork),
+        TaxDocumentService(access, orgRepo, arRepo, purRepo, InMemoryTaxAdjustments(), gl, audit, DirectUnitOfWork), orgRepo, inboxRepo, clock)
 
     private val mine = "1790012345001"; private val other = "0990012345001"
     private fun key(ruc: String, seq: String) = "22122026" + "01" + ruc + "1" + "001001" + seq + "12345678" + "1" + "0"
@@ -63,6 +65,10 @@ class DocumentInboxTest {
         val again = svc.process(listOf(InboxItem("venta-copia.xml", sale), InboxItem("compra.xml", buy)))
         assertEquals(listOf(InboxStatus.DUPLICATE_FILE, InboxStatus.DUPLICATE_FILE), again.map { it.status }); assertEquals(1, ar.invoices().size); assertEquals(1, pur.bills().size)
         assertEquals(2, svc.recent(InboxStatus.IMPORTED).size)
+        val docs = svc.process(listOf(InboxItem("nc.xml", SriXml.authorized(SriXml.creditNote(mine, "0999999999001", "001-001-000000001", "20.00", "3.00", "23.00"))),
+            InboxItem("ret.xml", SriXml.authorized(SriXml.withholdingV2("0999999999001", mine, listOf(Triple("001001000000001", "1.00", "2.00")))))))
+        assertEquals(listOf(InboxKind.CREDIT_NOTE, InboxKind.WITHHOLDING), docs.map { it.kind }); assertTrue(docs.all { it.status == InboxStatus.IMPORTED })
+        assertEquals(0, java.math.BigDecimal("89.00").compareTo(ar.invoices().single().outstanding))
         Unit
     }
 

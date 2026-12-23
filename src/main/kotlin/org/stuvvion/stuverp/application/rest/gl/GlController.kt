@@ -72,7 +72,7 @@ class GlController(private val gl: GlService) {
 }
 
 /** Errores de contabilidad con estados precisos; sin trazas ni datos sensibles. */
-@RestControllerAdvice(basePackageClasses = [GlController::class])
+@RestControllerAdvice(basePackageClasses = [GlController::class, org.stuvvion.stuverp.application.rest.org.LegalEntityController::class, org.stuvvion.stuverp.application.rest.sales.SalesOrderController::class])
 @Order(Ordered.HIGHEST_PRECEDENCE)
 class GlExceptionHandler {
     @ExceptionHandler(GlException::class)

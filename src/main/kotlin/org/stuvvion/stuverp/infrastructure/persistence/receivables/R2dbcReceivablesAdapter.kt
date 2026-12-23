@@ -43,6 +43,8 @@ class R2dbcReceivablesAdapter(@Qualifier("writeDatabaseClient") private val db: 
         db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND source = :s AND source_ref = :r").bind("t", tenantId).bind("s", source).bind("r", sourceRef).map(::toInvoice).awaitOneOrNull()
     override suspend fun invoice(tenantId: UUID, id: UUID, lock: Boolean) =
         db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND id = :id" + if (lock) " FOR UPDATE" else "").bind("t", tenantId).bind("id", id).map(::toInvoice).awaitOneOrNull()
+    override suspend fun invoiceByNumber(tenantId: UUID, customerId: UUID, number: String) =
+        db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND customer_id = :c AND number = :n").bind("t", tenantId).bind("c", customerId).bind("n", number).map(::toInvoice).awaitOneOrNull()
     override suspend fun invoices(tenantId: UUID, customerId: UUID?, openOnly: Boolean) =
         db.sql("SELECT * FROM ar_invoices WHERE tenant_id = :t AND (CAST(:c AS UUID) IS NULL OR customer_id = :c) AND (NOT :o OR paid < subtotal + tax) ORDER BY due_date, number LIMIT 1000")
             .bind("t", tenantId).bind("o", openOnly).let { if (customerId == null) it.bindNull("c", UUID::class.java) else it.bind("c", customerId) }.map(::toInvoice).flow().toList()

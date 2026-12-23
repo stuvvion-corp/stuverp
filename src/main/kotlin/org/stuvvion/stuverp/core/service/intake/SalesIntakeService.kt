@@ -38,7 +38,7 @@ class SalesIntakeService(
         val inv = SriInvoiceParser.parse(xml)
         val match = issuerMatches(a.tenantId, inv.supplierRuc)
         val cust = inv.buyerId?.let { id -> receivables.customers().firstOrNull { it.identification == id } }
-        val dup = receivables.invoices().any { it.source == SOURCE && it.sourceRef == inv.accessKey }
+        val dup = receivables.invoiceBySource(SOURCE, inv.accessKey) != null
         return SalesIntakePreview(inv, cust != null, dup, match, inv.authorized && !dup && match != false && inv.total.compareTo(inv.subtotal + inv.vat) == 0)
     }
 
@@ -51,12 +51,17 @@ class SalesIntakeService(
         val id = inv.buyerId ?: throw GlValidationException("el comprobante no trae identificación del comprador")
         val type = inv.buyerIdType ?: throw GlValidationException("el comprobante no trae tipo de identificación del comprador")
         if (type !in setOf("04", "05", "06", "07")) throw GlValidationException("tipo de identificación del comprador no soportado ($type); regístrala manualmente")
-        val existing = receivables.invoices().firstOrNull { it.source == SOURCE && it.sourceRef == inv.accessKey }
+        val existing = receivables.invoiceBySource(SOURCE, inv.accessKey)
         if (existing != null) return SalesIntakeResult(IntakeStatus.ALREADY_IMPORTED, receivables.customers().first { it.id == existing.customerId }, existing, inv)
         return uow.inTransaction {
             val cust = receivables.customers().firstOrNull { it.identification == id }
                 ?: try { receivables.createCustomer(type, id, (inv.buyerName ?: "Cliente $id").take(200), null) }
                 catch (e: GlConflictException) { receivables.customers().first { it.identification == id } }   // carrera: otro proceso lo creó
+            // La misma factura pudo registrarse antes desde un pedido o a mano.
+            receivables.invoiceByNumber(cust.id, inv.number)?.let {
+                if (it.total.compareTo(inv.total) != 0) throw GlConflictException("la factura ${inv.number} ya está registrada por ${it.total.toPlainString()} y el XML suma ${inv.total.toPlainString()}")
+                return@inTransaction SalesIntakeResult(IntakeStatus.ALREADY_IMPORTED, cust, it, inv)
+            }
             val i = receivables.registerInvoice(cust.id, inv.number, inv.issueDate, inv.subtotal, inv.vat, SOURCE, inv.accessKey, revenueAccountCode)
             SalesIntakeResult(IntakeStatus.IMPORTED, cust, i, inv)
         }

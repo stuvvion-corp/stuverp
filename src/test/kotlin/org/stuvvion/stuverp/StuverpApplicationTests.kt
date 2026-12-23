@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.stuverp.gl.SriXml
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -38,10 +39,10 @@ class StuverpApplicationTests {
     private val http = HttpClient.newHttpClient()
 
     /** Token como los de Management: RS256 y `iss` en texto plano, no una URL. */
-    private fun token(role: String = "OWNER", issuer: String = "stuvvion-management-tenant", org: UUID = UUID.randomUUID()): String =
+    private fun token(role: String = "OWNER", issuer: String = "stuvvion-management-tenant", org: UUID = UUID.randomUUID(), user: UUID = UUID.randomUUID()): String =
         SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).build(),
-            JWTClaimsSet.Builder().issuer(issuer).audience("stuvvion-management").subject(UUID.randomUUID().toString())
+            JWTClaimsSet.Builder().issuer(issuer).audience("stuvvion-management").subject(user.toString())
                 .claim("org_id", org.toString()).claim("role", role).expirationTime(Date(System.currentTimeMillis() + 300_000)).build(),
         ).apply { sign(RSASSASigner(key)) }.serialize()
 
@@ -81,6 +82,57 @@ class StuverpApplicationTests {
         assertTrue("\"nextBefore\":null" !in get("$base/requests?limit=1", owner).body())
         assertEquals(403, get("$base/overview", token(role = "MEMBER", org = org)).statusCode())
         assertEquals(422, get("$base/overview?period=1y", owner).statusCode())
+    }
+
+    private fun post(path: String, token: String, body: String = "{}", expect: Int = 200): String {
+        val r = http.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Authorization", "Bearer $token").header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
+        assertEquals(expect, r.statusCode(), "$path: ${r.body()}"); return r.body()
+    }
+    private fun id(json: String) = Regex("\"id\":\"([0-9a-f-]{36})\"").find(json)!!.groupValues[1]
+    private fun has(json: String, vararg parts: String) = parts.forEach { assertTrue(it in json, "falta $it en $json") }
+
+    /** Flujo real por HTTP: compra, inventario, venta, documentos del SRI, reposición y mayor cuadrado. */
+    @Test
+    fun `ciclo de compra y venta de extremo a extremo`() {
+        val org = UUID.randomUUID(); val t = token(org = org); val approver = token(org = org); val stranger = token()
+        val today = java.time.LocalDate.now(); val mine = "1790012345001"; val other = "0990012345001"
+        post("/api/v1/gl/accounts/seed", t)
+        post("/api/v1/org/entities", t, """{"code":"MIA","legalName":"Mi Empresa","taxId":"$mine","countryCode":"EC","currency":"USD"}""", 201)
+        val wh = id(post("/api/v1/inventory/warehouses", t, """{"code":"B1","name":"Bodega"}""", 201))
+        val item = id(post("/api/v1/inventory/items", t, """{"sku":"A1","name":"Articulo","unit":"UN","minStock":5}""", 201))
+        val supplier = id(post("/api/v1/purchasing/suppliers", t, """{"ruc":"$other","name":"Proveedor SA"}""", 201))
+        val po = id(post("/api/v1/purchasing/orders", t, """{"supplierId":"$supplier","date":"$today","lines":[{"itemId":"$item","quantity":10,"unitCost":4}]}""", 201))
+        post("/api/v1/purchasing/orders/$po/approve", t, expect = 403)
+        post("/api/v1/purchasing/orders/$po/approve", approver)
+        post("/api/v1/purchasing/orders/$po/receipts", t, """{"ref":"R1","warehouseId":"$wh","date":"$today","lines":[{"lineNo":1,"quantity":10}]}""", 201)
+
+        val customer = id(post("/api/v1/receivables/customers", t, """{"idType":"04","identification":"$other","name":"Cliente SA"}""", 201))
+        val quote = post("/api/v1/sales/orders", t, """{"customerId":"$customer","date":"$today","validUntil":"${today.plusDays(10)}","lines":[{"itemId":"$item","quantity":8,"unitPrice":12.5,"vatRate":15}]}""", 201)
+        has(quote, "\"subtotal\":100.00", "\"tax\":15.00", "\"status\":\"QUOTE\"")
+        val so = id(quote); val sales = "/api/v1/sales/orders/$so"
+        post("$sales/confirm", t)
+        assertEquals(404, get(sales, stranger).statusCode())
+        assertEquals(404, get("/api/v1/approvals/${UUID.randomUUID()}", t).statusCode())
+        post("/api/v1/org/entities", t, """{"code":"MIA","legalName":"Repetida","taxId":"$mine","countryCode":"EC","currency":"USD"}""", 409)
+        has(get("$sales/availability", t).body(), "\"shortage\":0")
+        val delivery = """{"ref":"E1","warehouseId":"$wh","date":"$today","lines":[{"lineNo":1,"quantity":8}]}"""
+        has(post("$sales/deliveries", t, delivery), "\"status\":\"DELIVERED\"")
+        post("$sales/deliveries", t, delivery)
+        has(post("$sales/invoice", t, """{"number":"001-001-000000001","date":"$today"}"""), "\"invoiceId\":\"")
+
+        val note = SriXml.authorized(SriXml.creditNote(mine, other, "001-001-000000001", "20.00", "3.00", "23.00"))
+        val withheld = SriXml.authorized(SriXml.withholdingV2(other, mine, listOf(Triple("001001000000001", "1.00", "2.00"))))
+        val batch = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(mapOf("items" to listOf(mapOf("fileName" to "nc.xml", "xml" to note), mapOf("fileName" to "ret.xml", "xml" to withheld))))
+        assertEquals(2, Regex("\"status\":\"IMPORTED\"").findAll(post("/api/v1/intake/inbox", t, batch)).count())
+        assertEquals(2, Regex("DUPLICATE_FILE").findAll(post("/api/v1/intake/inbox", t, batch)).count())
+        has(get("/api/v1/receivables/invoices", t).body(), "\"paid\":26.00")
+
+        // Quedan 2 de un mínimo de 5: pide hasta 10 al último proveedor, en borrador, y no lo repite.
+        has(get("/api/v1/purchasing/replenishment", t).body(), "\"quantity\":8.000", supplier)
+        has(post("/api/v1/purchasing/replenishment?date=$today", t), "\"status\":\"DRAFT\"", supplier)
+        assertEquals("[]", get("/api/v1/purchasing/replenishment", t).body())
+        has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
     }
 
     companion object {

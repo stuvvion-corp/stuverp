@@ -28,6 +28,7 @@ class InMemoryReceivables : ReceivablesRepositoryPort {
     override suspend fun insertInvoice(i: SalesInvoice) = if (inv.values.any { it.tenantId == i.tenantId && it.customerId == i.customerId && it.number == i.number }) false else { inv[i.id] = i; true }
     override suspend fun invoiceBySource(tenantId: UUID, source: String, sourceRef: String) = inv.values.firstOrNull { it.tenantId == tenantId && it.source == source && it.sourceRef == sourceRef }
     override suspend fun invoice(tenantId: UUID, id: UUID, lock: Boolean) = inv[id]?.takeIf { it.tenantId == tenantId }
+    override suspend fun invoiceByNumber(tenantId: UUID, customerId: UUID, number: String) = inv.values.firstOrNull { it.tenantId == tenantId && it.customerId == customerId && it.number == number }
     override suspend fun invoices(tenantId: UUID, customerId: UUID?, openOnly: Boolean) = inv.values.filter { it.tenantId == tenantId && (customerId == null || it.customerId == customerId) && (!openOnly || it.outstanding.signum() > 0) }
     override suspend fun invoicesBetween(tenantId: UUID, from: LocalDate, to: LocalDate) = inv.values.filter { it.tenantId == tenantId && it.issueDate in from..to }
     override suspend fun outstandingOf(tenantId: UUID, customerId: UUID) = inv.values.filter { it.tenantId == tenantId && it.customerId == customerId }.fold(BigDecimal.ZERO) { s, i -> s + i.outstanding }
