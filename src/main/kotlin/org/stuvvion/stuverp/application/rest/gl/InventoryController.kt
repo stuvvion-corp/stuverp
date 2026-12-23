@@ -202,3 +202,15 @@ class SalesIntakeController(private val svc: org.stuvvion.stuverp.core.service.i
     @PostMapping("/preview") suspend fun preview(@Valid @RequestBody r: IntakeXmlRequest) = svc.preview(r.xml)
     @PostMapping("/import") suspend fun import(@Valid @RequestBody r: SalesIntakeImportRequest) = svc.importInvoice(r.xml, r.revenueAccountCode)
 }
+
+// ---------------- Bandeja única de documentos ----------------
+data class InboxItemRequest(@field:NotBlank @field:Size(max = 200) val fileName: String, @field:NotBlank @field:Size(max = 2_000_000) val xml: String)
+data class InboxProcessRequest(@field:NotEmpty @field:Size(max = 50) val items: List<@Valid InboxItemRequest>,
+    @field:Pattern(regexp = "^[0-9.]{1,20}$") val expenseAccountCode: String = "5.2.6", @field:Pattern(regexp = "^[0-9.]{1,20}$") val revenueAccountCode: String = "4.1")
+
+@RestController @RequestMapping("/api/v1/intake/inbox")
+class DocumentInboxController(private val svc: org.stuvvion.stuverp.core.service.intake.DocumentInboxService) {
+    @PostMapping suspend fun process(@Valid @RequestBody r: InboxProcessRequest) =
+        svc.process(r.items.map { org.stuvvion.stuverp.core.service.intake.InboxItem(it.fileName, it.xml) }, r.expenseAccountCode, r.revenueAccountCode)
+    @GetMapping suspend fun recent(@RequestParam(required = false) status: org.stuvvion.stuverp.core.port.output.intake.InboxStatus?, @RequestParam(defaultValue = "100") limit: Int) = svc.recent(status, limit)
+}
