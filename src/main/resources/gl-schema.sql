@@ -416,3 +416,20 @@ CREATE TABLE IF NOT EXISTS wf_request_steps (
     PRIMARY KEY (request_id, step),
     CONSTRAINT ck_wf_decided CHECK ((decision = 'PENDING') = (decided_by IS NULL))
 );
+
+-- =====================================================================
+-- Bandeja de documentos: un registro por archivo procesado (sin guardar el contenido). Un archivo importado no se reimporta (índice parcial por hash).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS doc_inbox (
+    id         UUID         PRIMARY KEY,
+    tenant_id  UUID         NOT NULL,
+    sha256     CHAR(64)     NOT NULL,
+    file_name  VARCHAR(200) NOT NULL,
+    kind       VARCHAR(20)  NOT NULL CHECK (kind IN ('SALES_INVOICE','PURCHASE_INVOICE','UNKNOWN')),
+    status     VARCHAR(20)  NOT NULL CHECK (status IN ('IMPORTED','ALREADY_IMPORTED','DUPLICATE_FILE','NEEDS_REVIEW','FAILED')),
+    detail     VARCHAR(300),
+    created_by UUID         NOT NULL,
+    created_at TIMESTAMPTZ  NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_doc_inbox_imported ON doc_inbox (tenant_id, sha256) WHERE status IN ('IMPORTED','ALREADY_IMPORTED');
+CREATE INDEX IF NOT EXISTS ix_doc_inbox_recent ON doc_inbox (tenant_id, created_at DESC);
