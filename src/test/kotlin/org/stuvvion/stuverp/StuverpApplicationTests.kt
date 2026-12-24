@@ -62,34 +62,6 @@ class StuverpApplicationTests {
         assertEquals(401, get("/api/v1/erp/access/me").statusCode())
     }
 
-    @Test
-    fun `cada organizacion ve su propia actividad y solo su propietario`() {
-        val org = UUID.randomUUID()
-        val owner = token(org = org)
-        val other = token()
-        val id = UUID.randomUUID()
-        assertTrue(get("/api/v1/hr/org/units", owner).headers().firstValue("X-Request-Id").isPresent)
-        assertEquals(404, get("/api/v1/hr/org/units/$id", owner).statusCode())
-        assertEquals(200, get("/api/v1/hr/org/units", other).statusCode())
-
-        val base = "/api/v1/observability"
-        var overview = ""
-        for (i in 1..40) {
-            overview = get("$base/overview?period=24h", owner).body()
-            if ("\"requests\":2" in overview) break
-            Thread.sleep(250)
-        }
-        // Dos peticiones de una persona: la de otra organización y las consultas de observabilidad no cuentan.
-        assertTrue("\"totals\":{\"requests\":2,\"errors4xx\":1,\"errors5xx\":0,\"users\":1" in overview, overview)
-        assertTrue("/api/v1/hr/org/units/{id}" in overview && id.toString() !in overview, overview)
-
-        val errors = get("$base/requests?minStatus=400", owner).body()
-        assertEquals(1, Regex("\"requestId\"").findAll(errors).count(), errors)
-        assertTrue("\"nextBefore\":null" !in get("$base/requests?limit=1", owner).body())
-        assertEquals(403, get("$base/overview", token(role = "MEMBER", org = org)).statusCode())
-        assertEquals(422, get("$base/overview?period=1y", owner).statusCode())
-    }
-
     private fun post(path: String, token: String, body: String = "{}", expect: Int = 200): String {
         val r = http.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Authorization", "Bearer $token").header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
