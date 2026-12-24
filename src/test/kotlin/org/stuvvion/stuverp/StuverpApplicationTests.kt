@@ -154,6 +154,19 @@ class StuverpApplicationTests {
         post("$crm/opportunities/$opp/quote", stranger, offer, 404)
         assertEquals("[]", get("$crm/opportunities", stranger).body())
 
+        // Proyecto: solo se registran horas con el proyecto activo, hasta 24 al día, y el costo sale de las horas.
+        val projects = "/api/v1/projects"
+        val prj = id(post(projects, t, """{"code":"OBRA","name":"Obra","startDate":"$today","budget":1000,"hourlyCost":20}""", 201))
+        val task = id(post("$projects/$prj/tasks", t, """{"title":"Instalar","estimatedHours":10}""", 201))
+        fun hours(h: Int, expect: Int) = post("$projects/tasks/$task/time", t, """{"date":"$today","hours":$h}""", expect)
+        hours(8, 409)
+        val active = http.send(HttpRequest.newBuilder(URI("http://localhost:$port$projects/$prj/status")).header("Authorization", "Bearer $t").header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString("""{"status":"ACTIVE"}""")).build(), HttpResponse.BodyHandlers.ofString())
+        assertEquals(200, active.statusCode(), active.body())
+        hours(8, 201); hours(20, 409)
+        has(get("$projects/$prj", t).body(), "\"laborCost\":160.00", "\"remainingBudget\":840.00")
+        assertEquals(404, get("$projects/$prj", stranger).statusCode())
+
         // Requisición: la aprueba otra persona, se comparan dos ofertas y la adjudicada crea una orden en borrador.
         val reqs = "/api/v1/purchasing/requisitions"
         val req = id(post(reqs, t, """{"reason":"Reposicion","lines":[{"itemId":"$item","quantity":3}]}""", 201))
