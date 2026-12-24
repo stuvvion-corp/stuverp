@@ -140,6 +140,20 @@ class StuverpApplicationTests {
         assertEquals("[]", get("/api/v1/purchasing/replenishment", t).body())
         has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
 
+        // CRM: sin actividad pide seguimiento; al cotizar pasa a propuesta y el embudo la pondera.
+        val crm = "/api/v1/crm"
+        val opp = id(post("$crm/opportunities", t, """{"title":"Contrato anual","amount":1000}""", 201))
+        has(get("$crm/follow-ups", t).body(), "SIN_SEGUIMIENTO")
+        val call = id(post("$crm/opportunities/$opp/activities", t, """{"type":"CALL","note":"Llamar","dueDate":"$today"}""", 201))
+        has(get("$crm/follow-ups", t).body(), "\"reason\":\"HOY\"")
+        post("$crm/activities/$call/done", t, expect = 204)
+        val offer = """{"customerId":"$customer","validUntil":"${today.plusDays(10)}","lines":[{"itemId":"$item","quantity":1,"unitPrice":1000,"vatRate":15}]}"""
+        post("$crm/opportunities/$opp/quote", t, offer, 201)
+        post("$crm/opportunities/$opp/quote", t, offer, 409)
+        has(get("$crm/pipeline", t).body(), "\"weighted\":600.00")
+        post("$crm/opportunities/$opp/quote", stranger, offer, 404)
+        assertEquals("[]", get("$crm/opportunities", stranger).body())
+
         // Requisición: la aprueba otra persona, se comparan dos ofertas y la adjudicada crea una orden en borrador.
         val reqs = "/api/v1/purchasing/requisitions"
         val req = id(post(reqs, t, """{"reason":"Reposicion","lines":[{"itemId":"$item","quantity":3}]}""", 201))
