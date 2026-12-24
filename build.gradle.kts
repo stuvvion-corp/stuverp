@@ -20,17 +20,11 @@ java {
 
 repositories {
     mavenCentral()
-    maven { url = uri("https://repo.spring.io/milestone") }
-    maven { url = uri("https://repo.spring.io/snapshot") }
-    maven {
-        name = "Central Portal Snapshots"
-        url = uri("https://central.sonatype.com/repository/maven-snapshots/")
-    }
 }
 
 extra["snippetsDir"] = file("build/generated-snippets")
 extra["datasourceMicrometerVersion"] = "2.1.1"
-extra["springAiVersion"] = "2.0.0-SNAPSHOT"
+extra["springAiVersion"] = "2.0.4"
 extra["springCloudVersion"] = "2025.1.0"
 
 dependencies {
@@ -54,8 +48,8 @@ dependencies {
     implementation("io.r2dbc:r2dbc-pool")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
-    implementation(platform("org.springframework.ai:spring-ai-bom:2.0.0-M4"))
-    implementation("org.springframework.ai:spring-ai-advisors-vector-store")
+    implementation(platform("org.springframework.ai:spring-ai-bom:${property("springAiVersion")}"))
+    implementation("org.springframework.ai:spring-ai-vector-store-advisor")
     implementation("org.springframework.ai:spring-ai-markdown-document-reader")
     implementation("org.springframework.ai:spring-ai-pdf-document-reader")
     implementation("org.springframework.ai:spring-ai-starter-model-anthropic")
