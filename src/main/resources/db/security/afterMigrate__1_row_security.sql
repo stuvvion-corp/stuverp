@@ -9,7 +9,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_tenant') THEN
         CREATE ROLE erp_tenant NOLOGIN;
     END IF;
-    IF current_user <> 'erp_tenant' THEN
+    -- Si un DBA ya concedió el rol, no se intenta de nuevo: sin CREATEROLE el GRANT falla y la aplicación no arrancaría.
+    IF NOT pg_has_role(current_user, 'erp_tenant', 'USAGE') THEN
         EXECUTE format('GRANT erp_tenant TO %I', current_user);
     END IF;
     GRANT USAGE ON SCHEMA public TO erp_tenant;

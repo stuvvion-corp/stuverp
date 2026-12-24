@@ -64,7 +64,7 @@ Si el byte_lag es mayor a 0 por mucho tiempo, significa que la red entre contene
 5. Mantenimiento y Migraciones
    Inicialización Automática
    El esquema se sincroniza mediante volúmenes en el Primario:
-   El archivo schema.sql se monta en /docker-entrypoint-initdb.d/.
+   El esquema lo crea la aplicación al arrancar con Flyway (src/main/resources/db/migration).
    El Primario lo ejecuta al primer arranque.
    La Réplica lo clona mediante pg_basebackup.
    Comandos de Emergencia

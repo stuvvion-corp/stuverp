@@ -94,7 +94,7 @@ class HrPersistenceIntegrationTest {
             PostgresqlConnectionConfiguration.builder().host(postgres.host).port(postgres.firstMappedPort)
                 .database(postgres.databaseName).username(postgres.username).password(postgres.password).build()
         )
-        val populator = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"))
+        val populator = ResourceDatabasePopulator(ClassPathResource("db/migration/V1__core.sql"), ClassPathResource("db/migration/V2__hr.sql"))
         populator.populate(cf).block()
         populator.populate(cf).block() // idempotencia: el arranque aplica los scripts siempre
         db = DatabaseClient.create(cf)

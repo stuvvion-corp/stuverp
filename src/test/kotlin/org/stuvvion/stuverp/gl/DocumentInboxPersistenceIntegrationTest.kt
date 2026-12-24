@@ -30,7 +30,7 @@ class DocumentInboxPersistenceIntegrationTest {
     fun setUp() {
         val cf = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(postgres.host).port(postgres.firstMappedPort)
             .database(postgres.databaseName).username(postgres.username).password(postgres.password).build())
-        val populator = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
+        val populator = ResourceDatabasePopulator(ClassPathResource("db/migration/V1__core.sql"), ClassPathResource("db/migration/V2__hr.sql"), ClassPathResource("db/migration/V3__erp.sql"))
         populator.populate(cf).block(); populator.populate(cf).block()
         repo = R2dbcInboxAdapter(DatabaseClient.create(cf))
     }

@@ -5,17 +5,13 @@ import io.r2dbc.pool.ConnectionPoolConfiguration
 import io.r2dbc.postgresql.PostgresqlConnectionConfiguration
 import io.r2dbc.postgresql.PostgresqlConnectionFactory
 import io.r2dbc.spi.ConnectionFactory
+import org.flywaydb.core.Flyway
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Primary
-import org.springframework.core.io.ClassPathResource
-import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer
-import org.springframework.r2dbc.connection.init.CompositeDatabasePopulator
-import org.springframework.r2dbc.connection.init.ScriptUtils
-import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
@@ -119,17 +115,24 @@ class DatabaseConfig(
             tenantFactoryResolver = ::tenantReadConnectionFactory
         )
 
-    /** No perezoso: con `spring.main.lazy-initialization` nadie lo pediría y las tablas de RR. HH. y contabilidad no se crearían. */
-    @Bean
+    /**
+     * Migraciones versionadas (Flyway por JDBC) en `db/migration`; la seguridad por fila de `db/security` se reaplica tras cada migración para
+     * cubrir las tablas nuevas. No perezoso: con `spring.main.lazy-initialization` nadie lo pediría y las tablas no se crearían.
+     * Una base creada antes de Flyway se marca en la versión 0 y aplica V1..V3, que son idempotentes.
+     * Un cambio de esquema va siempre en un archivo `V<n>__` nuevo: editar uno ya aplicado detiene el arranque.
+     */
+    @Bean(initMethod = "migrate")
     @Lazy(false)
-    fun initializer(): ConnectionFactoryInitializer =
-        ConnectionFactoryInitializer().apply {
-            setConnectionFactory(masterFactory)
-            val tables = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
-            // Bloques con cuerpo $$: no se pueden partir por ';'.
-            val security = ResourceDatabasePopulator(ClassPathResource("rls.sql"), ClassPathResource("entity.sql")).apply { setSeparator(ScriptUtils.EOF_STATEMENT_SEPARATOR) }
-            setDatabasePopulator(if (rowSecurity && !databasePerTenant()) CompositeDatabasePopulator(tables, security) else tables)
-        }
+    fun flyway(): Flyway {
+        val locations = if (rowSecurity && !databasePerTenant()) arrayOf("classpath:db/migration", "classpath:db/security") else arrayOf("classpath:db/migration")
+        return Flyway.configure()
+            .dataSource("jdbc:postgresql://$host:$port/$masterDatabase", username, password)
+            .locations(*locations)
+            .baselineOnMigrate(true)
+            .baselineVersion("0")
+            .placeholderReplacement(false)
+            .load()
+    }
 
     // ============================
     // HELPERS
