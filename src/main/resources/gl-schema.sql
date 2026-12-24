@@ -336,24 +336,6 @@ CREATE TABLE IF NOT EXISTS bud_lines (
 );
 
 -- =====================================================================
--- Observabilidad: una fila por petición de cada organización. Sin cuerpos, sin IP y sin la ruta real (puede llevar una
--- identificación): solo su patrón.
--- =====================================================================
-CREATE TABLE IF NOT EXISTS obs_requests (
-    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id   UUID         NOT NULL,
-    request_id  UUID         NOT NULL,
-    method      VARCHAR(8)   NOT NULL,
-    route       VARCHAR(200) NOT NULL,
-    status      SMALLINT     NOT NULL,
-    duration_ms INT          NOT NULL,
-    user_id     UUID,
-    created_at  TIMESTAMPTZ  NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_obs_requests_tenant_time ON obs_requests (tenant_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_obs_requests_time ON obs_requests (created_at);
-
--- =====================================================================
 -- Estructura corporativa: empresas legales (con matriz opcional para holdings) y sucursales. Toda tabla lleva tenant_id.
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS org_legal_entities (
