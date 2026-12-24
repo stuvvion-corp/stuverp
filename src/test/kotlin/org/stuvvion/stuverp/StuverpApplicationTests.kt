@@ -140,6 +140,19 @@ class StuverpApplicationTests {
         assertEquals("[]", get("/api/v1/purchasing/replenishment", t).body())
         has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
 
+        // Requisición: la aprueba otra persona, se comparan dos ofertas y la adjudicada crea una orden en borrador.
+        val reqs = "/api/v1/purchasing/requisitions"
+        val req = id(post(reqs, t, """{"reason":"Reposicion","lines":[{"itemId":"$item","quantity":3}]}""", 201))
+        post("$reqs/$req/approve", t, expect = 403)
+        post("$reqs/$req/approve", approver)
+        val other2 = id(post("/api/v1/purchasing/suppliers", t, """{"ruc":"0992222222001","name":"Otro SA"}""", 201))
+        fun offer(s: String, cost: Int) = id(post("$reqs/$req/quotes", t, """{"supplierId":"$s","reference":"C$cost","deliveryDays":2,"validUntil":"${today.plusDays(5)}","lines":[{"lineNo":1,"unitCost":$cost}]}""", 201))
+        offer(supplier, 4); val dear = offer(other2, 6)
+        has(get("$reqs/$req/quotes", t).body(), "\"total\":12.00", "\"cheapest\":true")
+        assertEquals(404, get("$reqs/$req/quotes", stranger).statusCode())
+        post("$reqs/$req/award", t, """{"quoteId":"$dear"}""", 422)
+        has(post("$reqs/$req/award", t, """{"quoteId":"$dear","justification":"Entrega inmediata"}"""), "\"status\":\"AWARDED\"", "\"orderId\":\"")
+
         // Cierre del año anterior: el resultado pasa a patrimonio y el estado de resultados del año no cambia.
         val last = today.year - 1
         val codes = tools.jackson.databind.json.JsonMapper.builder().build().readTree(get("/api/v1/gl/accounts", t).body()).values().associate { it.get("code").asString() to it.get("id").asString() }
