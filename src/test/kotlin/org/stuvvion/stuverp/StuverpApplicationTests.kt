@@ -217,6 +217,21 @@ class StuverpApplicationTests {
         post("$qa/nonconformities/$nc/close", approver, """{"correctiveAction":"Reemplazo","releaseLot":true}""")
         post("/api/v1/inventory/issues", t, sell, 201)
         assertEquals("[]", get("$qa/nonconformities", stranger).body())
+
+        // Logística: la entrega va en un solo envío activo; si falla vuelve a pendientes.
+        val lg = "/api/v1/logistics"
+        val carrier = id(post("$lg/carriers", t, """{"identification":"1790012345001","name":"Transporte Andino"}""", 201))
+        val pending = id(get("$lg/deliveries/pending", t).body())
+        val ship = """{"carrierId":"$carrier","deliveryIds":["$pending"],"destination":"Quito","plannedDate":"$today","plate":"pba-1234","freightCost":12.5}"""
+        val first = id(post("$lg/shipments", t, ship, 201))
+        post("$lg/shipments", t, ship, 409)
+        post("$lg/shipments/$first/deliver", t, """{"date":"$today","receivedBy":"Ana"}""", 409)
+        post("$lg/shipments/$first/dispatch", t, """{"date":"$today"}""")
+        post("$lg/shipments/$first/fail", t, """{"reason":"Cerrado"}""")
+        val second = id(post("$lg/shipments", t, ship, 201))
+        post("$lg/shipments/$second/dispatch", t, """{"date":"$today"}""")
+        has(post("$lg/shipments/$second/deliver", t, """{"date":"$today","receivedBy":"Ana"}"""), "\"status\":\"DELIVERED\"", "\"plate\":\"PBA-1234\"")
+        assertEquals("[]", get("$lg/shipments", stranger).body())
     }
 
     @Autowired @Qualifier("writeDatabaseClient") lateinit var db: DatabaseClient
