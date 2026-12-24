@@ -4,6 +4,9 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.*
 import org.stuvvion.stuverp.application.dto.hr.*
 import org.stuvvion.stuverp.core.model.hr.HrValidationException
+import org.stuvvion.stuverp.core.service.hr.payroll.IessBatchCommand
+import org.stuvvion.stuverp.core.service.hr.payroll.IessBatchService
+import org.stuvvion.stuverp.core.service.hr.payroll.IessMovement
 import org.stuvvion.stuverp.core.service.hr.payroll.PayrollService
 import java.time.YearMonth
 import java.time.format.DateTimeParseException
@@ -12,7 +15,7 @@ import java.util.UUID
 /** Nómina: parámetros legales, tabla de IR, configuración por colaborador, novedades, cálculo/aprobación del rol y roles de pago. */
 @RestController
 @RequestMapping("/api/v1/hr/payroll")
-class PayrollController(private val service: PayrollService) {
+class PayrollController(private val service: PayrollService, private val iess: IessBatchService) {
 
     @GetMapping("/parameters")
     suspend fun parameters() = service.parameters()
@@ -61,6 +64,11 @@ class PayrollController(private val service: PayrollService) {
 
     @GetMapping("/me/payslips")
     suspend fun myPayslips() = service.myPayslips()
+
+    /** Archivo plano de novedades para la carga batch del IESS. */
+    @PostMapping("/iess/{movement}")
+    suspend fun iessBatch(@PathVariable movement: IessMovement, @RequestParam period: String, @RequestBody cmd: IessBatchCommand) =
+        iess.generate(movement, period(period), cmd)
 
     private fun period(raw: String): YearMonth = try { YearMonth.parse(raw) } catch (e: DateTimeParseException) {
         throw HrValidationException("period debe tener formato AAAA-MM")
