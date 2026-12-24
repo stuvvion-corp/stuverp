@@ -1,5 +1,6 @@
 package org.stuvvion.stuverp.core.service.inventory
 
+import org.stuvvion.stuverp.core.port.output.inventory.LotRepositoryPort
 import org.springframework.stereotype.Service
 import org.stuvvion.stuverp.core.model.erp.ErpPermission
 import org.stuvvion.stuverp.core.model.gl.*
@@ -35,7 +36,9 @@ class InventoryService(
     private val audit: HrAuditPort,
     private val uow: HrUnitOfWork,
     private val gl: GlService,
+    private val lotRepo: LotRepositoryPort = LotRepositoryPort.None,
 ) {
+    private val lots = LotTracker(lotRepo)
     private data class Actor(val userId: UUID, val tenantId: UUID)
     private suspend fun actor(p: ErpPermission = ErpPermission.INV_WRITE): Actor = access.require(p).let { Actor(it.userId, it.tenantId) }
     private suspend fun log(a: Actor, action: String, id: UUID, after: Map<String, Any?>) =
@@ -53,28 +56,48 @@ class InventoryService(
     }
     suspend fun warehouses() = repo.warehouses(actor(ErpPermission.INV_READ).tenantId)
 
-    suspend fun createItem(sku: String, name: String, unit: String, minStock: BigDecimal): InvItem {
+    suspend fun createItem(sku: String, name: String, unit: String, minStock: BigDecimal, tracking: Tracking = Tracking.NONE): InvItem {
         val a = actor(); val s = sku.trim().uppercase(); val n = name.trim(); val u = unit.trim().uppercase()
         if (!Regex("^[A-Z0-9._-]{1,40}$").matches(s) || n.isEmpty() || n.length > 200 || !Regex("^[A-Z]{1,10}$").matches(u)) throw GlValidationException("SKU, nombre o unidad inválidos")
         if (minStock.signum() < 0 || minStock.scale() > 3) throw GlValidationException("stock mínimo inválido")
         return uow.inTransaction {
-            val i = InvItem(UUID.randomUUID(), a.tenantId, s, n, u, minStock, true)
+            val i = InvItem(UUID.randomUUID(), a.tenantId, s, n, u, minStock, true, tracking)
             if (!repo.insertItem(i)) throw GlConflictException("Ya existe el SKU $s")
+            if (tracking != Tracking.NONE) lotRepo.setTracking(a.tenantId, i.id, tracking)
             log(a, "INV_ITEM_CREATED", i.id, mapOf("sku" to s)); i
         }
     }
     suspend fun items(includeInactive: Boolean = false) = repo.items(actor(ErpPermission.INV_READ).tenantId, includeInactive)
 
+    // ---------------- Lotes y series ----------------
+    /** Cambia el control de lotes/series; solo sin existencias, para que ningún saldo quede sin lote. */
+    suspend fun setTracking(itemId: UUID, tracking: Tracking): InvItem {
+        val a = actor()
+        return uow.inTransaction {
+            val item = repo.item(a.tenantId, itemId) ?: throw GlNotFoundException("Ítem no existe")
+            if (repo.stock(a.tenantId, itemId, null).any { it.quantity.signum() != 0 }) throw GlConflictException("el ítem tiene existencias: déjelo en cero antes de cambiar el control")
+            lotRepo.setTracking(a.tenantId, itemId, tracking)
+            log(a, "INV_ITEM_TRACKING", itemId, mapOf("sku" to item.sku, "tracking" to tracking.name))
+            item.copy(tracking = tracking)
+        }
+    }
+    suspend fun lotBalances(itemId: UUID, warehouseId: UUID?): List<LotBalance> = lotRepo.balances(actor(ErpPermission.INV_READ).tenantId, itemId, warehouseId)
+    suspend fun expiringLots(days: Int): List<LotBalance> {
+        if (days !in 0..730) throw GlValidationException("días fuera de rango (0 a 730)")
+        return lotRepo.expiring(actor(ErpPermission.INV_READ).tenantId, LocalDate.now().plusDays(days.toLong()))
+    }
+    suspend fun lotTrace(lotId: UUID): List<LotTrace> = lotRepo.trace(actor(ErpPermission.INV_READ).tenantId, lotId)
+
     // ---------------- Movimientos ----------------
-    suspend fun receive(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, offsetAccountCode: String? = null): InvMovement {
+    suspend fun receive(itemId: UUID, warehouseId: UUID, qty: BigDecimal, unitCost: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, offsetAccountCode: String? = null, lotLines: List<LotQuantity> = emptyList()): InvMovement {
         InvRules.requireQty(qty); InvRules.requireCost(unitCost)
         offsetAccountCode?.let { if (!Regex("^[0-9.]{1,20}$").matches(it)) throw GlValidationException("cuenta contrapartida inválida") }
-        return move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, reference, source, sourceRef, null, offset = offsetAccountCode)
+        return move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, reference, source, sourceRef, null, offset = offsetAccountCode, lotLines = lotLines)
     }
 
-    suspend fun issue(itemId: UUID, warehouseId: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null): InvMovement {
+    suspend fun issue(itemId: UUID, warehouseId: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, lotLines: List<LotQuantity> = emptyList()): InvMovement {
         InvRules.requireQty(qty)
-        return move(MovementType.ISSUE, itemId, warehouseId, qty, null, date, reference, source, sourceRef, null)
+        return move(MovementType.ISSUE, itemId, warehouseId, qty, null, date, reference, source, sourceRef, null, lotLines = lotLines)
     }
 
     /** Saldo inicial de migración: una sola vez por ítem y bodega, y solo si aún no tuvo movimientos. Devuelve false si ya estaba cargado. */
@@ -97,7 +120,7 @@ class InventoryService(
         return uow.inTransaction {
             val tid = UUID.randomUUID()
             val out = move(MovementType.TRANSFER_OUT, itemId, fromWh, qty, null, date, reference, "TRANSFER", sourceRef?.let { "$it:out" }, tid, a)
-            val inn = move(MovementType.TRANSFER_IN, itemId, toWh, qty, out.unitCost, date, reference, "TRANSFER", sourceRef?.let { "$it:in" }, out.transferId ?: tid, a)
+            val inn = move(MovementType.TRANSFER_IN, itemId, toWh, qty, out.unitCost, date, reference, "TRANSFER", sourceRef?.let { "$it:in" }, out.transferId ?: tid, a, lotLines = lots.lotsOf(repo.item(a.tenantId, itemId), out))
             out to inn
         }
     }
@@ -150,18 +173,18 @@ class InventoryService(
     }
 
     private suspend fun move(type: MovementType, itemId: UUID, whId: UUID, qty: BigDecimal, unitCost: BigDecimal?, date: LocalDate, reference: String?, source: String,
-                             sourceRef: String?, transferId: UUID?, actor: Actor? = null, offset: String? = null): InvMovement {
+                             sourceRef: String?, transferId: UUID?, actor: Actor? = null, offset: String? = null, lotLines: List<LotQuantity> = emptyList()): InvMovement {
         val a = actor ?: actor()
         val src = source.trim().uppercase().also { if (!Regex("^[A-Z0-9_]{1,30}$").matches(it)) throw GlValidationException("origen inválido") }
         val ref = reference?.trim()?.takeIf { it.isNotEmpty() }?.also { if (it.length > 100) throw GlValidationException("referencia demasiado larga") }
         val sref = sourceRef?.trim()?.takeIf { it.isNotEmpty() }?.also { if (it.length > 100) throw GlValidationException("referencia de origen demasiado larga") }
         if (date.year < 2000 || date.isAfter(LocalDate.now().plusDays(31))) throw GlValidationException("fecha fuera de rango")
-        return if (actor != null) apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset)
-        else uow.inTransaction { apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset) }
+        return if (actor != null) apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset, lotLines = lotLines)
+        else uow.inTransaction { apply(a, type, itemId, whId, qty, unitCost, date, ref, src, sref, transferId, offset, lotLines = lotLines) }
     }
 
     private suspend fun apply(a: Actor, type: MovementType, itemId: UUID, whId: UUID, rawQty: BigDecimal, rawCost: BigDecimal?, date: LocalDate, ref: String?, src: String,
-                              sref: String?, transferId: UUID?, offset: String? = null, ledger: Boolean = true): InvMovement {
+                              sref: String?, transferId: UUID?, offset: String? = null, ledger: Boolean = true, lotLines: List<LotQuantity> = emptyList()): InvMovement {
         val qty = rawQty.setScale(3); val unitCost = rawCost?.setScale(4) // escala fija: la BD y los reportes ven siempre 3 y 4 decimales
         if (sref != null) repo.movementBySource(a.tenantId, src, sref)?.let { return it } // idempotente
         val item = repo.item(a.tenantId, itemId) ?: throw GlNotFoundException("Ítem no existe")
@@ -174,6 +197,7 @@ class InventoryService(
         val m = InvMovement(UUID.randomUUID(), a.tenantId, repo.nextMovementNumber(a.tenantId), itemId, whId, type, signed, cost, InvRules.value(signed, cost), date, ref, src, sref, transferId, a.userId, Instant.now())
         repo.saveStock(a.tenantId, next)
         repo.insertMovement(m)
+        lots.track(item, m, lotLines)
         if (ledger) postToLedger(m, item, offset)
         log(a, "INV_${type.name}", m.id, mapOf("number" to m.number, "item" to item.sku, "qty" to signed.toPlainString()))
         return m

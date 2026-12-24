@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 data class InvWarehouse(val id: UUID, val tenantId: UUID, val code: String, val name: String, val active: Boolean)
-data class InvItem(val id: UUID, val tenantId: UUID, val sku: String, val name: String, val unit: String, val minStock: BigDecimal, val active: Boolean)
+data class InvItem(val id: UUID, val tenantId: UUID, val sku: String, val name: String, val unit: String, val minStock: BigDecimal, val active: Boolean, val tracking: Tracking = Tracking.NONE)
 
 enum class MovementType { RECEIPT, ISSUE, TRANSFER_OUT, TRANSFER_IN, ADJUST_IN, ADJUST_OUT }
 

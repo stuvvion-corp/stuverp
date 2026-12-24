@@ -597,3 +597,28 @@ CREATE TABLE IF NOT EXISTS pur_quote_lines (
     unit_cost NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
     PRIMARY KEY (quote_id, line_no)
 );
+
+-- Lotes y números de serie (el costo sigue siendo promedio ponderado por ítem y bodega).
+ALTER TABLE inv_items ADD COLUMN IF NOT EXISTS tracking VARCHAR(6) NOT NULL DEFAULT 'NONE' CHECK (tracking IN ('NONE','LOT','SERIAL'));
+CREATE TABLE IF NOT EXISTS inv_lots (
+    id        UUID        PRIMARY KEY,
+    tenant_id UUID        NOT NULL,
+    item_id   UUID        NOT NULL REFERENCES inv_items (id),
+    code      VARCHAR(60) NOT NULL,
+    expiry    DATE,
+    CONSTRAINT ux_inv_lot UNIQUE (tenant_id, item_id, code)
+);
+CREATE TABLE IF NOT EXISTS inv_lot_stock (
+    tenant_id    UUID          NOT NULL,
+    lot_id       UUID          NOT NULL REFERENCES inv_lots (id),
+    warehouse_id UUID          NOT NULL REFERENCES inv_warehouses (id),
+    quantity     NUMERIC(18,3) NOT NULL CHECK (quantity >= 0),
+    PRIMARY KEY (lot_id, warehouse_id)
+);
+CREATE TABLE IF NOT EXISTS inv_movement_lots (
+    tenant_id   UUID          NOT NULL,
+    movement_id UUID          NOT NULL REFERENCES inv_movements (id),
+    lot_id      UUID          NOT NULL REFERENCES inv_lots (id),
+    quantity    NUMERIC(18,3) NOT NULL CHECK (quantity <> 0),
+    PRIMARY KEY (movement_id, lot_id)
+);
