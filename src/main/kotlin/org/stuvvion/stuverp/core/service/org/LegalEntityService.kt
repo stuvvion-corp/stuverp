@@ -3,6 +3,7 @@ package org.stuvvion.stuverp.core.service.org
 import org.springframework.stereotype.Service
 import org.stuvvion.stuverp.core.model.erp.ErpPermission
 import org.stuvvion.stuverp.core.model.gl.GlConflictException
+import org.stuvvion.stuverp.core.model.gl.GlForbiddenException
 import org.stuvvion.stuverp.core.model.gl.GlNotFoundException
 import org.stuvvion.stuverp.core.model.hr.access.HrAuditEvent
 import org.stuvvion.stuverp.core.model.org.Branch
@@ -14,6 +15,8 @@ import org.stuvvion.stuverp.core.port.output.org.OrgRepositoryPort
 import org.stuvvion.stuverp.core.service.erp.ErpAccessService
 import java.time.Instant
 import java.util.UUID
+
+data class EntityOption(val id: UUID, val code: String, val legalName: String)
 
 /** Maestro de empresas legales y sucursales de un cliente. Base para separar contabilidad y documentos por entidad. */
 @Service
@@ -39,6 +42,13 @@ class LegalEntityService(
     }
 
     suspend fun entities(): List<LegalEntity> = repo.entities(access.require(ErpPermission.ORG_READ).tenantId)
+
+    /** Entidades activas para el selector de la app: cualquier rol ERP debe poder elegir en cuál trabaja. */
+    suspend fun selectable(): List<EntityOption> {
+        val a = access.currentActor()
+        if (!a.isOwner && a.roles.isEmpty()) throw GlForbiddenException("Sin acceso al ERP")
+        return repo.entities(a.tenantId).filter { it.active }.map { EntityOption(it.id, it.code, it.legalName) }
+    }
 
     suspend fun setActive(id: UUID, active: Boolean): LegalEntity {
         val a = access.require(ErpPermission.ORG_WRITE)

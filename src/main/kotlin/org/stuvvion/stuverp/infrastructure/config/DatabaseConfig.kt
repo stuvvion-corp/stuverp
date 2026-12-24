@@ -126,8 +126,8 @@ class DatabaseConfig(
         ConnectionFactoryInitializer().apply {
             setConnectionFactory(masterFactory)
             val tables = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
-            // Un solo bloque DO: no se puede partir por ';'.
-            val security = ResourceDatabasePopulator(ClassPathResource("rls.sql")).apply { setSeparator(ScriptUtils.EOF_STATEMENT_SEPARATOR) }
+            // Bloques con cuerpo $$: no se pueden partir por ';'.
+            val security = ResourceDatabasePopulator(ClassPathResource("rls.sql"), ClassPathResource("entity.sql")).apply { setSeparator(ScriptUtils.EOF_STATEMENT_SEPARATOR) }
             setDatabasePopulator(if (rowSecurity && !databasePerTenant()) CompositeDatabasePopulator(tables, security) else tables)
         }
 

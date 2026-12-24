@@ -19,6 +19,7 @@ class LegalEntityController(private val svc: LegalEntityService) {
     @PostMapping @ResponseStatus(HttpStatus.CREATED) suspend fun create(@Valid @RequestBody r: LegalEntityRequest) =
         svc.createEntity(r.code, r.legalName, r.taxId, r.countryCode, r.currency, r.parentId)
     @GetMapping suspend fun list() = svc.entities()
+    @GetMapping("/selectable") suspend fun selectable() = svc.selectable()
     @PutMapping("/{id}/active") suspend fun active(@PathVariable id: UUID, @RequestBody r: ActiveRequest) = svc.setActive(id, r.active)
     @PostMapping("/{id}/branches") @ResponseStatus(HttpStatus.CREATED) suspend fun branch(@PathVariable id: UUID, @Valid @RequestBody r: BranchRequest) = svc.createBranch(id, r.code, r.name)
     @GetMapping("/{id}/branches") suspend fun branches(@PathVariable id: UUID) = svc.branches(id)

@@ -173,6 +173,35 @@ class StuverpApplicationTests {
     }
 
     @Test
+    fun `cada entidad legal solo ve sus documentos y con varias hay que elegirla`() {
+        val t = UUID.randomUUID()
+        fun <T : Any> Mono<T>.within(entity: UUID? = null): T? = contextWrite {
+            val c = it.put(TenantContextHolder.TENANT_ID_KEY, t.toString())
+            if (entity == null) c else c.put(TenantContextHolder.LEGAL_ENTITY_ID_KEY, entity.toString())
+        }.block()
+        fun entity(code: String) = UUID.randomUUID().also {
+            db.sql("INSERT INTO org_legal_entities (id, tenant_id, code, legal_name, tax_id, country_code, currency) VALUES (:i, :t, :c, :c, :c, 'EC', 'USD')")
+                .bind("i", it).bind("t", t).bind("c", code).fetch().rowsUpdated().within()
+        }
+        fun budget(n: Int, e: UUID? = null) = db.sql("INSERT INTO bud_budgets (id, tenant_id, name, fiscal_year, status, created_by) VALUES (:i, :t, :n, 2026, 'DRAFT', :i)")
+            .bind("i", UUID.randomUUID()).bind("t", t).bind("n", "B$n").fetch().rowsUpdated().within(e)
+        fun names(e: UUID? = null) = db.sql("SELECT COALESCE(string_agg(name, ',' ORDER BY name), '') AS n FROM bud_budgets").map { r -> r.get("n", String::class.java)!! }.one().within(e)
+
+        budget(1)
+        val first = entity("E1")
+        assertEquals("B1", names(first)) // el historial pasa a la primera entidad
+        budget(2) // con una sola entidad se asigna sola
+        val second = entity("E2")
+        assertThrows(Exception::class.java) { budget(3) }
+        assertThrows(Exception::class.java) { budget(3, UUID.randomUUID()) }
+        budget(4, second)
+        assertEquals("B1,B2", names(first)); assertEquals("B4", names(second)); assertEquals("B1,B2,B4", names())
+        val bad = http.send(HttpRequest.newBuilder(URI("http://localhost:$port/api/v1/gl/accounts")).header("Authorization", "Bearer ${token()}")
+            .header("X-Legal-Entity", "no-es-uuid").build(), HttpResponse.BodyHandlers.ofString())
+        assertEquals(400, bad.statusCode())
+    }
+
+    @Test
     fun `la API heredada sin control de acceso esta retirada`() {
         val t = token()
         listOf("invoices", "companies", "providers", "customers", "auth/users/${UUID.randomUUID()}", "management/analytics/dashboard", "banking/accounts", "collection/aging").forEach {

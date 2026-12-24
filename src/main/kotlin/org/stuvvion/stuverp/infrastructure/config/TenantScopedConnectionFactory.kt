@@ -16,11 +16,14 @@ class TenantScopedConnectionFactory(private val delegate: ConnectionFactory) : C
 
     override fun create(): Publisher<out Connection> = Mono.deferContextual { context ->
         val tenant = TenantContextHolder.getTenantId(context)?.toString()
+        val entity = context.getOrDefault(TenantContextHolder.LEGAL_ENTITY_ID_KEY, "") ?: ""
         Mono.from(delegate.create()).flatMap { connection ->
             Flux.from(
-                connection.createStatement("SELECT set_config('role', $1, false), set_config('app.tenant_id', $2, false)")
+                connection.createStatement("SELECT set_config('role', $1, false), set_config('app.tenant_id', $2, false), " +
+                    "set_config('app.legal_entity_id', $3, false)")
                     .bind("$1", if (tenant == null) "none" else TENANT_ROLE)
                     .bind("$2", tenant ?: "")
+                    .bind("$3", entity)
                     .execute()
             )
                 .flatMap { result -> result.map { _, _ -> true } }

@@ -88,7 +88,7 @@ class ManagementSecurityConfig(
             // Orígenes explícitos por configuración. Nunca "*" con credenciales (el repo original lo hacía).
             allowedOrigins = corsOrigins.filter { it.isNotBlank() }
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-            allowedHeaders = listOf("Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-Id")
+            allowedHeaders = listOf("Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-Id", "X-Legal-Entity")
             allowCredentials = false
         }
         return UrlBasedCorsConfigurationSource().apply { registerCorsConfiguration("/**", cfg) }
