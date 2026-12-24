@@ -74,21 +74,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
   CMD curl -fs http://localhost:8080/actuator/health | grep -q '"status":"UP"' || exit 1
 
-# JVM afinada para contenedores + arranque rápido + apagado limpio.
-# - InitialRAMPercentage evita que el heap arranque en 0 y sufra resize constante.
-# - ExitOnOutOfMemoryError: mata el proceso en vez de dejarlo zombie; deja que
-#   el orquestador (docker/k8s) lo reinicie limpio.
-# - Se usa tini como entrypoint real para propagar señales correctamente.
-ENTRYPOINT ["tini", "--", "java", \
-  "-XX:+UseContainerSupport", \
-  "-XX:InitialRAMPercentage=50.0", \
-  "-XX:MaxRAMPercentage=75.0", \
-  "-XX:+UseG1GC", \
-  "-XX:MaxGCPauseMillis=200", \
-  "-XX:+ParallelRefProcEnabled", \
-  "-XX:+ExitOnOutOfMemoryError", \
-  "-XX:+HeapDumpOnOutOfMemoryError", \
-  "-XX:HeapDumpPath=/tmp/heapdumps", \
-  "-Djava.security.egd=file:/dev/./urandom", \
-  "-Dfile.encoding=UTF-8", \
-  "-jar", "/app/app.jar"]
+# Opciones de la JVM por entorno (JAVA_OPTS): el límite de memoria lo decide quien despliega (docker-compose de stuvvion-infra).
+# tini como PID 1 para propagar SIGTERM; `exec` deja a java como su hijo directo.
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["tini", "--", "sh", "-c", "exec java $JAVA_OPTS -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom -jar /app/app.jar"]
