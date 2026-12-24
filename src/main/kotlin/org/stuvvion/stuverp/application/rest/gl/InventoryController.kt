@@ -13,16 +13,23 @@ data class WarehouseRequest(@field:NotBlank @field:Size(max = 20) val code: Stri
 data class ItemRequest(
     @field:NotBlank @field:Size(max = 40) val sku: String, @field:NotBlank @field:Size(max = 200) val name: String, @field:NotBlank @field:Size(max = 10) val unit: String,
     @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 3) val minStock: BigDecimal = BigDecimal.ZERO,
+    val tracking: org.stuvvion.stuverp.core.model.inventory.Tracking = org.stuvvion.stuverp.core.model.inventory.Tracking.NONE,
 )
+data class LotRequest(@field:NotBlank @field:Size(max = 60) val code: String, @field:NotNull @field:Positive val quantity: BigDecimal, val expiry: LocalDate? = null) {
+    fun toLot() = org.stuvvion.stuverp.core.model.inventory.LotQuantity(code, quantity, expiry)
+}
+data class TrackingRequest(val tracking: org.stuvvion.stuverp.core.model.inventory.Tracking)
 data class ReceiptRequest(
     @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
     @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal, @field:NotNull val date: LocalDate,
     @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
     @field:jakarta.validation.constraints.Pattern(regexp = "^[0-9.]{1,20}$") val offsetAccountCode: String? = null,
+    @field:Size(max = 500) val lots: List<@Valid LotRequest> = emptyList(),
 )
 data class IssueRequest(
     @field:NotNull val itemId: UUID, @field:NotNull val warehouseId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal,
     @field:NotNull val date: LocalDate, @field:Size(max = 100) val reference: String? = null, @field:Size(max = 100) val sourceRef: String? = null,
+    @field:Size(max = 500) val lots: List<@Valid LotRequest> = emptyList(),
 )
 data class TransferRequest(
     @field:NotNull val itemId: UUID, @field:NotNull val fromWarehouseId: UUID, @field:NotNull val toWarehouseId: UUID,
@@ -41,12 +48,16 @@ class InventoryController(private val inv: InventoryService) {
     @GetMapping("/warehouses") suspend fun warehouses() = inv.warehouses()
     @PostMapping("/warehouses") @ResponseStatus(HttpStatus.CREATED) suspend fun createWarehouse(@Valid @RequestBody r: WarehouseRequest) = inv.createWarehouse(r.code, r.name)
     @GetMapping("/items") suspend fun items(@RequestParam(defaultValue = "false") includeInactive: Boolean) = inv.items(includeInactive)
-    @PostMapping("/items") @ResponseStatus(HttpStatus.CREATED) suspend fun createItem(@Valid @RequestBody r: ItemRequest) = inv.createItem(r.sku, r.name, r.unit, r.minStock)
+    @PostMapping("/items") @ResponseStatus(HttpStatus.CREATED) suspend fun createItem(@Valid @RequestBody r: ItemRequest) = inv.createItem(r.sku, r.name, r.unit, r.minStock, r.tracking)
+    @PutMapping("/items/{id}/tracking") suspend fun tracking(@PathVariable id: UUID, @Valid @RequestBody r: TrackingRequest) = inv.setTracking(id, r.tracking)
+    @GetMapping("/items/{id}/lots") suspend fun lots(@PathVariable id: UUID, @RequestParam(required = false) warehouseId: UUID?) = inv.lotBalances(id, warehouseId)
+    @GetMapping("/lots/expiring") suspend fun expiring(@RequestParam(defaultValue = "30") days: Int) = inv.expiringLots(days)
+    @GetMapping("/lots/{id}/trace") suspend fun trace(@PathVariable id: UUID) = inv.lotTrace(id)
 
     @PostMapping("/receipts") @ResponseStatus(HttpStatus.CREATED)
-    suspend fun receive(@Valid @RequestBody r: ReceiptRequest) = inv.receive(r.itemId, r.warehouseId, r.quantity, r.unitCost, r.date, r.reference, "MANUAL", r.sourceRef, r.offsetAccountCode)
+    suspend fun receive(@Valid @RequestBody r: ReceiptRequest) = inv.receive(r.itemId, r.warehouseId, r.quantity, r.unitCost, r.date, r.reference, "MANUAL", r.sourceRef, r.offsetAccountCode, r.lots.map { it.toLot() })
     @PostMapping("/issues") @ResponseStatus(HttpStatus.CREATED)
-    suspend fun issue(@Valid @RequestBody r: IssueRequest) = inv.issue(r.itemId, r.warehouseId, r.quantity, r.date, r.reference, "MANUAL", r.sourceRef)
+    suspend fun issue(@Valid @RequestBody r: IssueRequest) = inv.issue(r.itemId, r.warehouseId, r.quantity, r.date, r.reference, "MANUAL", r.sourceRef, r.lots.map { it.toLot() })
     @PostMapping("/transfers") @ResponseStatus(HttpStatus.CREATED)
     suspend fun transfer(@Valid @RequestBody r: TransferRequest) = inv.transfer(r.itemId, r.fromWarehouseId, r.toWarehouseId, r.quantity, r.date, r.reference, r.sourceRef).let { mapOf("out" to it.first, "in" to it.second) }
     @PostMapping("/adjustments")
@@ -84,7 +95,7 @@ class AnalyticsController(private val analytics: org.stuvvion.stuverp.core.servi
 data class SupplierRequest(@field:NotBlank @field:Size(min = 13, max = 13) val ruc: String, @field:NotBlank @field:Size(max = 200) val name: String, @field:Size(max = 200) val email: String? = null, @field:Min(0) @field:Max(365) val paymentDays: Int = 30)
 data class PoLineRequest(@field:NotNull val itemId: UUID, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal, @field:NotNull @field:DecimalMin("0") @field:Digits(integer = 14, fraction = 4) val unitCost: BigDecimal)
 data class PoRequest(@field:NotNull val supplierId: UUID, @field:NotNull val date: LocalDate, @field:NotEmpty @field:Size(max = 200) val lines: List<@Valid PoLineRequest>)
-data class ReceiptLineRequest(@field:NotNull val lineNo: Int, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal)
+data class ReceiptLineRequest(@field:NotNull val lineNo: Int, @field:NotNull @field:Positive @field:Digits(integer = 14, fraction = 3) val quantity: BigDecimal, @field:Size(max = 500) val lots: List<@Valid LotRequest> = emptyList())
 data class PoReceiveRequest(@field:NotBlank @field:Size(max = 60) val ref: String, @field:NotNull val warehouseId: UUID, @field:NotNull val date: LocalDate, @field:NotEmpty val lines: List<@Valid ReceiptLineRequest>)
 data class BillRequest(@field:NotNull val supplierId: UUID, val orderId: UUID? = null, @field:NotBlank @field:Size(max = 40) val number: String, @field:NotNull val billDate: LocalDate,
     @field:NotNull @field:Digits(integer = 12, fraction = 2) val subtotal: BigDecimal, @field:NotNull @field:Digits(integer = 12, fraction = 2) val tax: BigDecimal,
@@ -103,7 +114,7 @@ class PurchasingController(private val svc: org.stuvvion.stuverp.core.service.pu
     @PostMapping("/orders/{id}/approve") suspend fun approve(@PathVariable id: UUID) = svc.approve(id)
     @PostMapping("/orders/{id}/cancel") suspend fun cancel(@PathVariable id: UUID) = svc.cancel(id)
     @PostMapping("/orders/{id}/receipts") @ResponseStatus(HttpStatus.CREATED)
-    suspend fun receive(@PathVariable id: UUID, @Valid @RequestBody r: PoReceiveRequest) = svc.receive(id, r.ref, r.warehouseId, r.date, r.lines.map { org.stuvvion.stuverp.core.service.purchasing.ReceiptLine(it.lineNo, it.quantity) })
+    suspend fun receive(@PathVariable id: UUID, @Valid @RequestBody r: PoReceiveRequest) = svc.receive(id, r.ref, r.warehouseId, r.date, r.lines.map { org.stuvvion.stuverp.core.service.purchasing.ReceiptLine(it.lineNo, it.quantity, it.lots.map { l -> l.toLot() }) })
     @PostMapping("/bills") @ResponseStatus(HttpStatus.CREATED)
     suspend fun bill(@Valid @RequestBody r: BillRequest) = svc.registerBill(r.supplierId, r.orderId, r.number, r.billDate, r.subtotal, r.tax, r.expenseAccountCode)
     @GetMapping("/bills") suspend fun bills(@RequestParam(defaultValue = "false") openOnly: Boolean) = svc.bills(openOnly)

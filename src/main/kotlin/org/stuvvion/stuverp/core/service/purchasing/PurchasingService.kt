@@ -17,7 +17,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 data class NewPoLine(val itemId: UUID, val quantity: BigDecimal, val unitCost: BigDecimal)
-data class ReceiptLine(val lineNo: Int, val quantity: BigDecimal)
+data class ReceiptLine(val lineNo: Int, val quantity: BigDecimal, val lots: List<org.stuvvion.stuverp.core.model.inventory.LotQuantity> = emptyList())
 
 private const val AP = "2.1.1.01"; private const val VAT_IN = "1.1.3.01"; private const val PPV = "5.1"; private const val DEFAULT_BANK = "1.1.1.02"
 private val CODE = Regex("^[0-9.]{1,20}$")
@@ -118,7 +118,7 @@ class PurchasingService(
             }
             lines.forEach { rl ->
                 val l = byNo.getValue(rl.lineNo)
-                inventory.receive(l.itemId, warehouseId, rl.quantity, l.unitCost, date, "OC-${po.number}", "PURCHASE", "po:$orderId:$r:${rl.lineNo}")
+                inventory.receive(l.itemId, warehouseId, rl.quantity, l.unitCost, date, "OC-${po.number}", "PURCHASE", "po:$orderId:$r:${rl.lineNo}", lotLines = rl.lots)
                 repo.addReceived(orderId, rl.lineNo, rl.quantity)
             }
             val done = po.lines.all { l -> (l.pending - (lines.firstOrNull { it.lineNo == l.lineNo }?.quantity ?: BigDecimal.ZERO)).signum() == 0 }

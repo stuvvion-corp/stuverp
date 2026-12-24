@@ -24,7 +24,7 @@ class R2dbcInventoryAdapter(@Qualifier("writeDatabaseClient") private val db: Da
     private fun Readable.bool(c: String) = get(c, java.lang.Boolean::class.java)!!.booleanValue()
 
     private fun toWh(r: Readable) = InvWarehouse(r.uuid("id"), r.uuid("tenant_id"), r.str("code"), r.str("name"), r.bool("active"))
-    private fun toItem(r: Readable) = InvItem(r.uuid("id"), r.uuid("tenant_id"), r.str("sku"), r.str("name"), r.str("unit"), r.dec("min_stock"), r.bool("active"))
+    private fun toItem(r: Readable) = InvItem(r.uuid("id"), r.uuid("tenant_id"), r.str("sku"), r.str("name"), r.str("unit"), r.dec("min_stock"), r.bool("active"), Tracking.valueOf(r.str("tracking")))
     private fun toStock(r: Readable) = StockRow(r.uuid("item_id"), r.uuid("warehouse_id"), r.dec("quantity"), r.dec("avg_cost"))
     private fun toMov(r: Readable) = InvMovement(r.uuid("id"), r.uuid("tenant_id"), r.get("number", java.lang.Long::class.java)!!.toLong(), r.uuid("item_id"), r.uuid("warehouse_id"),
         MovementType.valueOf(r.str("type")), r.dec("quantity"), r.dec("unit_cost"), r.dec("total_cost"), r.get("move_date", LocalDate::class.java)!!, r.get("reference", String::class.java),

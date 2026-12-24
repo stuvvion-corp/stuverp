@@ -175,6 +175,22 @@ class StuverpApplicationTests {
 
         has(get("/api/v1/command-center", t).body(), "\"inventoryValue\":10.00", "\"code\":\"PO_DRAFT\"")
         has(get("/api/v1/command-center", stranger).body(), "\"tasks\":[]")
+
+        // Lotes: la salida toma primero lo que vence antes, sin usar lo vencido, y el traslado conserva el lote.
+        val inv = "/api/v1/inventory"
+        val med = id(post("$inv/items", t, """{"sku":"MED","name":"Medicamento","unit":"UN","tracking":"LOT"}""", 201))
+        val wh2 = id(post("$inv/warehouses", t, """{"code":"B2","name":"Sucursal"}""", 201))
+        fun lotIn(code: String, days: Long) = post("$inv/receipts", t, """{"itemId":"$med","warehouseId":"$wh","quantity":5,"unitCost":1,"date":"$today","lots":[{"code":"$code","quantity":5,"expiry":"${today.plusDays(days)}"}]}""", 201)
+        lotIn("VENCIDO", -1); lotIn("PRONTO", 10); lotIn("LEJOS", 90)
+        post("$inv/issues", t, """{"itemId":"$med","warehouseId":"$wh","quantity":7,"date":"$today"}""", 201)
+        post("$inv/issues", t, """{"itemId":"$med","warehouseId":"$wh","quantity":4,"date":"$today"}""", 409)
+        post("$inv/transfers", t, """{"itemId":"$med","fromWarehouseId":"$wh","toWarehouseId":"$wh2","quantity":8,"date":"$today"}""", 201)
+        has(get("$inv/items/$med/lots?warehouseId=$wh2", t).body(), "VENCIDO", "LEJOS")
+        assertEquals("[]", get("$inv/items/$med/lots?warehouseId=$wh", t).body())
+        assertEquals("[]", get("$inv/items/$med/lots", stranger).body())
+        val phone = id(post("$inv/items", t, """{"sku":"TEL","name":"Telefono","unit":"UN","tracking":"SERIAL"}""", 201))
+        fun serialIn(expect: Int, body: String) = post("$inv/receipts", t, """{"itemId":"$phone","warehouseId":"$wh","quantity":1,"unitCost":100,"date":"$today"$body}""", expect)
+        serialIn(422, ""); serialIn(201, ""","lots":[{"code":"SN1","quantity":1}]"""); serialIn(409, ""","lots":[{"code":"SN1","quantity":1}]""")
     }
 
     @Autowired @Qualifier("writeDatabaseClient") lateinit var db: DatabaseClient
