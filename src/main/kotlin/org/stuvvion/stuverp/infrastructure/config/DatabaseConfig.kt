@@ -13,6 +13,8 @@ import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Primary
 import org.springframework.core.io.ClassPathResource
 import org.springframework.r2dbc.connection.init.ConnectionFactoryInitializer
+import org.springframework.r2dbc.connection.init.CompositeDatabasePopulator
+import org.springframework.r2dbc.connection.init.ScriptUtils
 import org.springframework.r2dbc.connection.init.ResourceDatabasePopulator
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -37,7 +39,9 @@ class DatabaseConfig(
      * `shared` (por defecto): una sola BD; el aislamiento es por columna `tenant_id` filtrada en cada consulta.
      * `database`: BD por tenant (requiere provisionamiento completo; hoy incompleto, ver docs/ERP-SEPARACION.md ERP-F-17).
      */
-    @Value("\${app.db.tenant-routing:shared}") private val tenantRouting: String
+    @Value("\${app.db.tenant-routing:shared}") private val tenantRouting: String,
+    /** Seguridad por fila en modo `shared`. El usuario de la BD debe poder crear roles (CREATEROLE) o el rol `erp_tenant` ya existir y estarle concedido. */
+    @Value("\${app.db.row-security:true}") private val rowSecurity: Boolean,
 ) {
     private val logger = LoggerFactory.getLogger(DatabaseConfig::class.java)
 
@@ -103,14 +107,14 @@ class DatabaseConfig(
     @Bean("connectionFactory")
     @Primary
     fun connectionFactory(): ConnectionFactory =
-        if (!databasePerTenant()) masterFactory else DynamicTenantConnectionFactory(
+        if (!databasePerTenant()) scoped(masterFactory) else DynamicTenantConnectionFactory(
             masterFactory = masterFactory,
             tenantFactoryResolver = ::tenantConnectionFactory
         )
 
     @Bean("replicaConnectionFactory")
     fun replicaConnectionFactory(): ConnectionFactory =
-        if (!databasePerTenant()) masterReadFactory else DynamicTenantConnectionFactory(
+        if (!databasePerTenant()) scoped(masterReadFactory) else DynamicTenantConnectionFactory(
             masterFactory = masterReadFactory,
             tenantFactoryResolver = ::tenantReadConnectionFactory
         )
@@ -121,14 +125,17 @@ class DatabaseConfig(
     fun initializer(): ConnectionFactoryInitializer =
         ConnectionFactoryInitializer().apply {
             setConnectionFactory(masterFactory)
-            setDatabasePopulator(
-                ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
-            )
+            val tables = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
+            // Un solo bloque DO: no se puede partir por ';'.
+            val security = ResourceDatabasePopulator(ClassPathResource("rls.sql")).apply { setSeparator(ScriptUtils.EOF_STATEMENT_SEPARATOR) }
+            setDatabasePopulator(if (rowSecurity && !databasePerTenant()) CompositeDatabasePopulator(tables, security) else tables)
         }
 
     // ============================
     // HELPERS
     // ============================
+
+    private fun scoped(factory: ConnectionFactory): ConnectionFactory = if (rowSecurity) TenantScopedConnectionFactory(factory) else factory
 
     private fun databasePerTenant(): Boolean = when (tenantRouting.lowercase()) {
         "shared" -> false
