@@ -148,7 +148,13 @@ class ReceivablesController(private val svc: org.stuvvion.stuverp.core.service.r
 
 // ---------------- Reportes tributarios ----------------
 @RestController @RequestMapping("/api/v1/tax")
-class TaxReportController(private val tax: org.stuvvion.stuverp.core.service.tax.TaxReportService) {
+class TaxReportController(private val tax: org.stuvvion.stuverp.core.service.tax.TaxReportService, private val atsFiles: org.stuvvion.stuverp.core.service.tax.AtsService) {
+    @GetMapping("/vat-boxes/{year}/{month}") suspend fun boxes(@PathVariable year: Int, @PathVariable month: Int) = tax.vatBoxes(year, month)
+    @PutMapping("/ats/purchases/{billId}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun purchaseData(@PathVariable billId: UUID, @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) billDate: LocalDate,
+        @RequestBody data: org.stuvvion.stuverp.core.model.purchasing.PurchaseAtsData) = atsFiles.savePurchaseData(billId, billDate, data)
+    @PostMapping("/ats/{year}/{month}")
+    suspend fun atsFile(@PathVariable year: Int, @PathVariable month: Int, @RequestBody req: org.stuvvion.stuverp.core.service.tax.AtsRequest) = atsFiles.generate(year, month, req)
     @GetMapping("/vat/{year}/{month}") suspend fun vat(@PathVariable year: Int, @PathVariable month: Int) = tax.vatSummary(year, month)
     @GetMapping("/ats-draft/{year}/{month}") suspend fun ats(@PathVariable year: Int, @PathVariable month: Int) = tax.atsDraft(year, month)
 }

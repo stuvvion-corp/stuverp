@@ -76,6 +76,12 @@ class StuverpApplicationTests {
         assertEquals(expect, r.statusCode(), "$path: ${r.body()}"); return r.body()
     }
     private fun id(json: String) = Regex("\"id\":\"([0-9a-f-]{36})\"").find(json)!!.groupValues[1]
+    private fun put(path: String, token: String, body: String, expect: Int) {
+        val r = http.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
+        assertEquals(expect, r.statusCode(), "PUT $path: ${r.body()}")
+    }
+
     private fun has(json: String, vararg parts: String) = parts.forEach { assertTrue(it in json, "falta $it en $json") }
 
     /** Flujo real por HTTP: compra, inventario, venta, documentos del SRI, reposición y mayor cuadrado. */
@@ -225,6 +231,36 @@ class StuverpApplicationTests {
         post("$qa/nonconformities/$nc/close", approver, """{"correctiveAction":"Reemplazo","releaseLot":true}""")
         post("/api/v1/inventory/issues", t, sell, 201)
         assertEquals("[]", get("$qa/nonconformities", stranger).body())
+
+        // Logística: la entrega va en un solo envío activo; si falla vuelve a pendientes.
+        val lg = "/api/v1/logistics"
+        val carrier = id(post("$lg/carriers", t, """{"identification":"1790012345001","name":"Transporte Andino"}""", 201))
+        val pending = id(get("$lg/deliveries/pending", t).body())
+        val ship = """{"carrierId":"$carrier","deliveryIds":["$pending"],"destination":"Quito","plannedDate":"$today","plate":"pba-1234","freightCost":12.5}"""
+        val first = id(post("$lg/shipments", t, ship, 201))
+        post("$lg/shipments", t, ship, 409)
+        post("$lg/shipments/$first/deliver", t, """{"date":"$today","receivedBy":"Ana"}""", 409)
+        post("$lg/shipments/$first/dispatch", t, """{"date":"$today"}""")
+        post("$lg/shipments/$first/fail", t, """{"reason":"Cerrado"}""")
+        val second = id(post("$lg/shipments", t, ship, 201))
+        post("$lg/shipments/$second/dispatch", t, """{"date":"$today"}""")
+        has(post("$lg/shipments/$second/deliver", t, """{"date":"$today","receivedBy":"Ana"}"""), "\"status\":\"DELIVERED\"", "\"plate\":\"PBA-1234\"")
+        assertEquals("[]", get("$lg/shipments", stranger).body())
+
+        // ATS: no se genera si faltan datos de una compra; con ellos, el XML pasa el esquema del SRI. Casilleros del 104.
+        has(get("/api/v1/tax/vat-boxes/${today.year}/${today.monthValue}", t).body(), "\"box\":\"401\"", "\"concept\":\"2200\"")
+        val ats = "/api/v1/tax/ats/${today.year}/${today.monthValue}"
+        post("/api/v1/purchasing/bills", t, """{"supplierId":"$supplier","number":"001-001-000000777","billDate":"$today","subtotal":100,"tax":15,"expenseAccountCode":"5.2.6"}""", 201)
+        post(ats, t, """{"ruc":"$mine","establishments":["001"]}""", 422)
+        val bills = get("/api/v1/purchasing/bills", t).body()
+        Regex("\\{[^{}]*\"id\":\"([0-9a-f-]{36})\"[^{}]*\\}").findAll(bills).forEach { m ->
+            val row = m.value
+            val subtotal = Regex("\"subtotal\":([0-9.]+)").find(row)!!.groupValues[1]
+            val billDate = Regex("\"billDate\":\"([0-9-]+)\"").find(row)!!.groupValues[1]
+            put("/api/v1/tax/ats/purchases/${m.groupValues[1]}?billDate=$billDate", t,
+                """{"supportCode":"01","documentType":"01","authorization":"1234567890","baseTaxed":$subtotal,"paymentMethods":["20"]}""", 204)
+        }
+        has(post(ats, t, """{"ruc":"$mine","emission":"F","establishments":["001"]}"""), "<detalleVentas>", "<detalleCompras>", "<totalVentas>")
     }
 
     @Autowired @Qualifier("writeDatabaseClient") lateinit var db: DatabaseClient

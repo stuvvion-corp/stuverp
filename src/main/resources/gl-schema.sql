@@ -741,3 +741,45 @@ CREATE TABLE IF NOT EXISTS qa_nonconformities (
     closed_by         UUID,
     CONSTRAINT ck_qa_closer CHECK (closed_by IS NULL OR closed_by <> created_by)
 );
+
+-- Logística. Una entrega solo puede ir en un envío activo.
+CREATE TABLE IF NOT EXISTS log_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS log_carriers (
+    id             UUID         PRIMARY KEY,
+    tenant_id      UUID         NOT NULL,
+    identification VARCHAR(20)  NOT NULL,
+    name           VARCHAR(200) NOT NULL,
+    CONSTRAINT ux_log_carrier UNIQUE (tenant_id, identification)
+);
+CREATE TABLE IF NOT EXISTS log_shipments (
+    id              UUID          PRIMARY KEY,
+    tenant_id       UUID          NOT NULL,
+    number          BIGINT        NOT NULL,
+    carrier_id      UUID          NOT NULL REFERENCES log_carriers (id),
+    plate           VARCHAR(10),
+    driver          VARCHAR(120),
+    destination     VARCHAR(300)  NOT NULL,
+    planned_date    DATE          NOT NULL,
+    freight_cost    NUMERIC(18,2) NOT NULL CHECK (freight_cost >= 0),
+    status          VARCHAR(10)   NOT NULL CHECK (status IN ('PLANNED','DISPATCHED','DELIVERED','FAILED','CANCELLED')),
+    dispatched_date DATE,
+    delivered_date  DATE,
+    received_by     VARCHAR(120),
+    note            VARCHAR(300),
+    CONSTRAINT ux_log_shipment_number UNIQUE (tenant_id, number)
+);
+CREATE TABLE IF NOT EXISTS log_shipment_lines (
+    tenant_id   UUID    NOT NULL,
+    shipment_id UUID    NOT NULL REFERENCES log_shipments (id),
+    delivery_id UUID    NOT NULL REFERENCES so_deliveries (id),
+    active      BOOLEAN NOT NULL,
+    PRIMARY KEY (shipment_id, delivery_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_log_active_delivery ON log_shipment_lines (delivery_id) WHERE active;
+
+-- Datos del ATS por factura de compra (lo que el libro no guarda).
+CREATE TABLE IF NOT EXISTS tax_purchase_ats (
+    bill_id   UUID PRIMARY KEY REFERENCES pur_bills (id),
+    tenant_id UUID NOT NULL,
+    data      TEXT NOT NULL
+);
