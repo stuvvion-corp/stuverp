@@ -633,3 +633,40 @@ CREATE TABLE IF NOT EXISTS crm_activities (
     created_by     UUID          NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_crm_activities ON crm_activities (tenant_id, opportunity_id);
+
+-- Proyectos: tareas y horas.
+CREATE TABLE IF NOT EXISTS prj_projects (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    code           VARCHAR(20)   NOT NULL,
+    name           VARCHAR(200)  NOT NULL,
+    customer_id    UUID          REFERENCES ar_customers (id),
+    cost_center_id UUID,
+    start_date     DATE          NOT NULL,
+    end_date       DATE,
+    budget         NUMERIC(18,2) NOT NULL CHECK (budget >= 0),
+    hourly_cost    NUMERIC(18,2) NOT NULL CHECK (hourly_cost >= 0),
+    status         VARCHAR(10)   NOT NULL CHECK (status IN ('PLANNED','ACTIVE','ON_HOLD','CLOSED')),
+    created_by     UUID          NOT NULL,
+    CONSTRAINT ux_prj_code UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS prj_tasks (
+    id              UUID         PRIMARY KEY,
+    tenant_id       UUID         NOT NULL,
+    project_id      UUID         NOT NULL REFERENCES prj_projects (id),
+    title           VARCHAR(200) NOT NULL,
+    due_date        DATE,
+    estimated_hours NUMERIC(9,2) NOT NULL DEFAULT 0 CHECK (estimated_hours >= 0),
+    status          VARCHAR(5)   NOT NULL CHECK (status IN ('TODO','DOING','DONE'))
+);
+CREATE TABLE IF NOT EXISTS prj_time (
+    id        UUID         PRIMARY KEY,
+    tenant_id UUID         NOT NULL,
+    task_id   UUID         NOT NULL REFERENCES prj_tasks (id),
+    user_id   UUID         NOT NULL,
+    work_date DATE         NOT NULL,
+    hours     NUMERIC(5,2) NOT NULL CHECK (hours > 0 AND hours <= 24),
+    note      VARCHAR(300)
+);
+CREATE INDEX IF NOT EXISTS ix_prj_time_day ON prj_time (tenant_id, user_id, work_date);
+CREATE INDEX IF NOT EXISTS ix_prj_time_task ON prj_time (task_id);
