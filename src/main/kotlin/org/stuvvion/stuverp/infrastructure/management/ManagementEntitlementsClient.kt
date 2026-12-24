@@ -10,7 +10,8 @@ import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
-import org.stuvvion.stuverp.core.saas.EntitlementDeniedException
+import org.stuvvion.stuverp.core.saas.ErpAccess
+import org.stuvvion.stuverp.core.saas.ErpAccessLevel
 import org.stuvvion.stuverp.core.saas.EntitlementsPort
 import org.stuvvion.stuverp.core.saas.UpstreamUnavailableException
 import tools.jackson.databind.JsonNode
@@ -20,7 +21,7 @@ import java.util.UUID
 
 /**
  * Cliente de Management (control plane) con cuenta de servicio (client_credentials). Mismo contrato que usa Facturación.
- * Grant propuesto (debe crearse en Management para app_key del ERP): `erp.enabled` (BOOLEAN). ESTADO: escrito, no probado.
+ * Exige el grant `module.erp` (catálogo de Management: docs/EINVOICING_ERP_PLANS.md).
  */
 @Component
 class ManagementEntitlementsClient(
@@ -36,34 +37,33 @@ class ManagementEntitlementsClient(
     private val http = WebClient.builder().baseUrl(baseUrl).build()
     private val lock = Mutex()
     @Volatile private var token: Pair<String, Instant>? = null
-    private data class Snap(val allowed: Boolean, val reason: String?)
-    private val cache = Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(Duration.ofSeconds(cacheSeconds)).build<UUID, Snap>()
-    private val operable = setOf("TRIAL", "ACTIVE", "PAST_DUE")
+    private val cache = Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(Duration.ofSeconds(cacheSeconds)).build<UUID, ErpAccess>()
+    private val operable = setOf("TRIAL", "ACTIVE", "PAST_DUE") // SubscriptionStatus.isOperable de Management
+    private val lapsed = setOf("SUSPENDED", "CANCELED")
 
-    override suspend fun requireErp(organizationId: UUID) {
-        val s = cache.getIfPresent(organizationId) ?: fetch(organizationId).also { cache.put(organizationId, it) }
-        if (!s.allowed) throw EntitlementDeniedException(s.reason ?: "el plan no incluye el ERP")
-    }
+    override suspend fun access(organizationId: UUID): ErpAccess =
+        cache.getIfPresent(organizationId) ?: fetch(organizationId).also { cache.put(organizationId, it) }
 
-    private suspend fun fetch(org: UUID): Snap = try {
+    private suspend fun fetch(org: UUID): ErpAccess = try {
         val bearer = bearer()
         val node = http.get().uri { it.path("/api/v1/organizations/{org}/entitlements").queryParam("appKey", appKey).build(org) }
             .headers { it.setBearerAuth(bearer) }.retrieve().bodyToMono(JsonNode::class.java).awaitSingle()
         val status = node.path("status").asString("")
-        val enabled = node.path("grants").any { it.path("key").asString("") == "erp.enabled" && it.path("boolValue").asBoolean(false) }
+        val enabled = node.path("grants").any { it.path("key").asString("") == "module.erp" && it.path("boolValue").asBoolean(false) }
         when {
-            status !in operable -> Snap(false, "suscripción no operable: $status")
-            !enabled -> Snap(false, "el plan no incluye erp.enabled")
-            else -> Snap(true, null)
+            status in lapsed -> ErpAccess(ErpAccessLevel.READ_ONLY, "suscripción no operable: $status")
+            status !in operable -> ErpAccess(ErpAccessLevel.NONE, "suscripción no operable: $status")
+            !enabled -> ErpAccess(ErpAccessLevel.NONE, "el plan no incluye el ERP (module.erp)")
+            else -> ErpAccess(ErpAccessLevel.FULL)
         }
     } catch (e: org.springframework.web.reactive.function.client.WebClientResponseException) {
-        if (e.statusCode.value() == 404) Snap(false, "la organización no tiene suscripción al ERP") else closed(e)
+        if (e.statusCode.value() == 404) ErpAccess(ErpAccessLevel.NONE, "la organización no tiene suscripción al ERP") else closed(e)
     } catch (e: Exception) { closed(e) }
 
-    private fun closed(e: Exception): Snap {
+    private fun closed(e: Exception): ErpAccess {
         log.warn("Management no disponible para entitlements: {}", e.javaClass.simpleName)
         if (failClosed) throw UpstreamUnavailableException("no se pudo verificar el plan en Management")
-        return Snap(true, null)
+        return ErpAccess(ErpAccessLevel.FULL)
     }
 
     private suspend fun bearer(): String {
