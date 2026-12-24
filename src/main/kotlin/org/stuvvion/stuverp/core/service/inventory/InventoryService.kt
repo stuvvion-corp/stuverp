@@ -95,9 +95,9 @@ class InventoryService(
         return move(MovementType.RECEIPT, itemId, warehouseId, qty, unitCost, date, reference, source, sourceRef, null, offset = offsetAccountCode, lotLines = lotLines)
     }
 
-    suspend fun issue(itemId: UUID, warehouseId: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, lotLines: List<LotQuantity> = emptyList()): InvMovement {
+    suspend fun issue(itemId: UUID, warehouseId: UUID, qty: BigDecimal, date: LocalDate, reference: String? = null, source: String = "MANUAL", sourceRef: String? = null, lotLines: List<LotQuantity> = emptyList(), expenseAccountCode: String? = null): InvMovement {
         InvRules.requireQty(qty)
-        return move(MovementType.ISSUE, itemId, warehouseId, qty, null, date, reference, source, sourceRef, null, lotLines = lotLines)
+        return move(MovementType.ISSUE, itemId, warehouseId, qty, null, date, reference, source, sourceRef, null, offset = expenseAccountCode, lotLines = lotLines)
     }
 
     /** Saldo inicial de migración: una sola vez por ítem y bodega, y solo si aún no tuvo movimientos. Devuelve false si ya estaba cargado. */
@@ -213,7 +213,7 @@ class InventoryService(
         val z = BigDecimal.ZERO
         val (dr, cr) = when (m.type) {
             MovementType.RECEIPT -> INVENTORY to (offset ?: "2.1.1.01")
-            MovementType.ISSUE -> "5.1" to INVENTORY
+            MovementType.ISSUE -> (offset ?: "5.1") to INVENTORY
             MovementType.ADJUST_IN -> INVENTORY to "5.2.6"
             MovementType.ADJUST_OUT -> "5.2.6" to INVENTORY
             else -> return

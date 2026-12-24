@@ -9,7 +9,7 @@ import java.util.UUID
 /** Trazabilidad del ítem: sin control, por lote (con vencimiento opcional) o por número de serie (cantidad 1). */
 enum class Tracking { NONE, LOT, SERIAL }
 
-data class Lot(val id: UUID, val itemId: UUID, val code: String, val expiry: LocalDate?)
+data class Lot(val id: UUID, val itemId: UUID, val code: String, val expiry: LocalDate?, val blocked: Boolean = false)
 /** Lote indicado por quien registra: código, cantidad y vencimiento (solo al ingresar). */
 data class LotQuantity(val code: String, val quantity: BigDecimal, val expiry: LocalDate? = null)
 data class LotBalance(val lot: Lot, val warehouseId: UUID, val quantity: BigDecimal)
@@ -28,13 +28,13 @@ object LotRules {
     }
 
     /**
-     * Reparte una salida: primero lo que vence antes (FEFO), sin vencimiento al final. [usableFrom] excluye lo vencido antes de esa fecha;
+     * Reparte una salida: primero lo que vence antes (FEFO), sin vencimiento al final. [usableFrom] excluye lo bloqueado y lo vencido antes de esa fecha;
      * null permite todo (traslados y bajas).
      */
     fun allocate(balances: List<LotBalance>, total: BigDecimal, usableFrom: LocalDate?): List<Pair<Lot, BigDecimal>> {
         var pending = total
         val out = mutableListOf<Pair<Lot, BigDecimal>>()
-        for (b in balances.filter { usableFrom == null || it.lot.expiry?.isBefore(usableFrom) != true }.sortedWith(compareBy(nullsLast<LocalDate>()) { b: LotBalance -> b.lot.expiry }.thenBy { it.lot.code })) {
+        for (b in balances.filter { usableFrom == null || (!it.lot.blocked && it.lot.expiry?.isBefore(usableFrom) != true) }.sortedWith(compareBy(nullsLast<LocalDate>()) { b: LotBalance -> b.lot.expiry }.thenBy { it.lot.code })) {
             if (pending.signum() == 0) break
             val take = pending.min(b.quantity)
             out += b.lot to take; pending -= take
