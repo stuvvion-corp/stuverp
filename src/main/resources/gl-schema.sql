@@ -622,3 +622,32 @@ CREATE TABLE IF NOT EXISTS inv_movement_lots (
     quantity    NUMERIC(18,3) NOT NULL CHECK (quantity <> 0),
     PRIMARY KEY (movement_id, lot_id)
 );
+
+-- CRM: embudo comercial y seguimiento.
+CREATE TABLE IF NOT EXISTS crm_opportunities (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    title          VARCHAR(200)  NOT NULL,
+    customer_id    UUID          REFERENCES ar_customers (id),
+    contact_name   VARCHAR(150),
+    contact_email  VARCHAR(150),
+    contact_phone  VARCHAR(30),
+    stage          VARCHAR(10)   NOT NULL CHECK (stage IN ('NEW','QUALIFIED','PROPOSAL','WON','LOST')),
+    amount         NUMERIC(18,2) NOT NULL CHECK (amount >= 0),
+    expected_close DATE,
+    lost_reason    VARCHAR(300),
+    order_id       UUID          REFERENCES so_orders (id),
+    created_by     UUID          NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_crm_opportunities ON crm_opportunities (tenant_id, stage);
+CREATE TABLE IF NOT EXISTS crm_activities (
+    id             UUID          PRIMARY KEY,
+    tenant_id      UUID          NOT NULL,
+    opportunity_id UUID          NOT NULL REFERENCES crm_opportunities (id),
+    type           VARCHAR(10)   NOT NULL CHECK (type IN ('CALL','EMAIL','MEETING','TASK','NOTE')),
+    note           VARCHAR(1000) NOT NULL,
+    due_date       DATE,
+    done_at        TIMESTAMPTZ,
+    created_by     UUID          NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_crm_activities ON crm_activities (tenant_id, opportunity_id);
