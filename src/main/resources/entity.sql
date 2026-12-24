@@ -49,7 +49,7 @@ BEGIN
         EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS legal_entity_id uuid REFERENCES org_legal_entities (id)', t);
         -- Instalaciones que ya tenían una única entidad: su historial se le asigna al crear la columna.
         EXECUTE format('UPDATE public.%I d SET legal_entity_id = e.id FROM org_legal_entities e WHERE d.legal_entity_id IS NULL AND e.tenant_id = d.tenant_id '
-                       'AND (SELECT count(*) FROM org_legal_entities o WHERE o.tenant_id = d.tenant_id) = 1', t);
+                       || 'AND (SELECT count(*) FROM org_legal_entities o WHERE o.tenant_id = d.tenant_id) = 1', t);
         EXECUTE format('CREATE OR REPLACE TRIGGER legal_entity_assign BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION erp_assign_legal_entity()', t);
         EXECUTE format('CREATE POLICY legal_entity_scope ON public.%I AS RESTRICTIVE USING (%s IS NULL OR legal_entity_id = %s)', t, chosen, chosen);
     END LOOP;
