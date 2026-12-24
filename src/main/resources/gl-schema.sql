@@ -555,3 +555,45 @@ CREATE TABLE IF NOT EXISTS mfg_reports (
     CONSTRAINT ux_mfg_report UNIQUE (tenant_id, order_id, ref)
 );
 CREATE TABLE IF NOT EXISTS mfg_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+
+-- Requisiciones internas y cotizaciones de proveedores.
+CREATE TABLE IF NOT EXISTS pur_requisition_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS pur_requisitions (
+    id           UUID         PRIMARY KEY,
+    tenant_id    UUID         NOT NULL,
+    number       BIGINT       NOT NULL,
+    reason       VARCHAR(500) NOT NULL,
+    needed_by    DATE,
+    status       VARCHAR(10)  NOT NULL CHECK (status IN ('PENDING','APPROVED','REJECTED','AWARDED')),
+    created_by   UUID         NOT NULL,
+    decided_by   UUID,
+    order_id     UUID         REFERENCES pur_orders (id),
+    award_reason VARCHAR(500),
+    CONSTRAINT ux_pur_requisition_number UNIQUE (tenant_id, number),
+    CONSTRAINT ck_pur_requisition_decider CHECK (decided_by IS NULL OR decided_by <> created_by)
+);
+CREATE TABLE IF NOT EXISTS pur_requisition_lines (
+    tenant_id      UUID          NOT NULL,
+    requisition_id UUID          NOT NULL REFERENCES pur_requisitions (id),
+    line_no        INT           NOT NULL,
+    item_id        UUID          NOT NULL REFERENCES inv_items (id),
+    quantity       NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (requisition_id, line_no)
+);
+CREATE TABLE IF NOT EXISTS pur_quotes (
+    id             UUID        PRIMARY KEY,
+    tenant_id      UUID        NOT NULL,
+    requisition_id UUID        NOT NULL REFERENCES pur_requisitions (id),
+    supplier_id    UUID        NOT NULL REFERENCES pur_suppliers (id),
+    reference      VARCHAR(60) NOT NULL,
+    delivery_days  INT         NOT NULL,
+    valid_until    DATE        NOT NULL,
+    CONSTRAINT ux_pur_quote_supplier UNIQUE (requisition_id, supplier_id)
+);
+CREATE TABLE IF NOT EXISTS pur_quote_lines (
+    tenant_id UUID          NOT NULL,
+    quote_id  UUID          NOT NULL REFERENCES pur_quotes (id),
+    line_no   INT           NOT NULL,
+    unit_cost NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    PRIMARY KEY (quote_id, line_no)
+);

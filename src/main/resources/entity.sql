@@ -43,7 +43,7 @@ DECLARE
     chosen constant text := '(SELECT NULLIF(current_setting(''app.legal_entity_id'', true), '''')::uuid)';
 BEGIN
     FOREACH t IN ARRAY ARRAY['gl_journal_entries', 'ar_invoices', 'ar_receipts', 'pur_orders', 'pur_receipts', 'pur_bills', 'pur_payments',
-        'so_orders', 'so_deliveries', 'tax_adjustments', 'bank_accounts', 'fa_assets', 'fa_depreciations', 'bud_budgets', 'mfg_orders']
+        'so_orders', 'so_deliveries', 'tax_adjustments', 'bank_accounts', 'fa_assets', 'fa_depreciations', 'bud_budgets', 'mfg_orders', 'pur_requisitions']
     LOOP
         CONTINUE WHEN EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = t AND policyname = 'legal_entity_scope');
         EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS legal_entity_id uuid REFERENCES org_legal_entities (id)', t);
