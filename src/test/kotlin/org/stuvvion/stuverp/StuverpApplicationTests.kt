@@ -62,6 +62,14 @@ class StuverpApplicationTests {
         assertEquals(401, get("/api/v1/erp/access/me").statusCode())
     }
 
+    @Test
+    fun `sin el ERP contratado no se entra aunque la cuenta sea valida`() {
+        val org = UUID.randomUUID().also { unpaid += it }
+        val response = get("/api/v1/hr/me/access", token(org = org))
+        assertEquals(402, response.statusCode())
+        assertTrue("module.erp" in response.body(), response.body())
+    }
+
     private fun post(path: String, token: String, body: String = "{}", expect: Int = 200): String {
         val r = http.send(HttpRequest.newBuilder(URI("http://localhost:$port$path")).header("Authorization", "Bearer $token").header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString())
@@ -279,12 +287,29 @@ class StuverpApplicationTests {
         val postgres: PostgreSQLContainer = PostgreSQLContainer("postgres:17-alpine")
 
         private val key = RSAKeyGenerator(2048).keyID("k1").generate()
+        /** Organizaciones sin el ERP contratado. */
+        private val unpaid: MutableSet<UUID> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        private fun com.sun.net.httpserver.HttpExchange.json(body: String) {
+            val bytes = body.toByteArray()
+            responseHeaders.add("Content-Type", "application/json")
+            sendResponseHeaders(200, bytes.size.toLong())
+            responseBody.use { it.write(bytes) }
+        }
+
+        /** Management simulado: claves públicas, token de servicio y plan (`module.erp`) de cada organización. */
         private val jwks = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/jwks") { ex ->
                 val body = JWKSet(key.toPublicJWK()).toString().toByteArray()
                 ex.responseHeaders.add("Content-Type", "application/json")
                 ex.sendResponseHeaders(200, body.size.toLong())
                 ex.responseBody.use { it.write(body) }
+            }
+            createContext("/token") { ex -> ex.requestBody.readBytes(); ex.json("""{"access_token":"servicio","expires_in":300}""") }
+            createContext("/api/v1/organizations") { ex ->
+                val org = UUID.fromString(ex.requestURI.path.split('/')[4])
+                val grants = if (org in unpaid) "" else """{"key":"module.erp","boolValue":true}"""
+                ex.json("""{"status":"ACTIVE","grants":[$grants]}""")
             }
             start()
         }
@@ -311,6 +336,8 @@ class StuverpApplicationTests {
             registry.add("APP_ENCRYPTION_KEY") { "A".repeat(43) + "=" }
             EXTERNAL_URLS.forEach { name -> registry.add(name) { "http://localhost:1" } }
             EXTERNAL_VALUES.forEach { name -> registry.add(name) { "test" } }
+            registry.add("app.management.base-url") { "http://127.0.0.1:${jwks.address.port}" }
+            registry.add("app.management.token-url") { "http://127.0.0.1:${jwks.address.port}/token" }
         }
 
         private val EXTERNAL_URLS = listOf(
