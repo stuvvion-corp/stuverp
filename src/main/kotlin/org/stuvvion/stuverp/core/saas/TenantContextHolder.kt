@@ -14,6 +14,8 @@ import java.util.UUID
 class TenantContextHolder {
     companion object {
         const val TENANT_ID_KEY = "TENANT_ID"
+        /** Entidad legal elegida por la petición (cabecera X-Legal-Entity); ausente = vista consolidada. */
+        const val LEGAL_ENTITY_ID_KEY = "LEGAL_ENTITY_ID"
 
         fun getTenantId(context: ContextView): UUID? =
             try {

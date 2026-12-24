@@ -29,15 +29,28 @@ class TenantResolverFilter : WebFilter {
         val path = exchange.request.path.value()
         if (exempt.any { path.startsWith(it) }) return chain.filter(exchange)
 
+        // El cierre de períodos es de toda la organización: ignora la entidad elegida.
+        val header = exchange.request.headers.getFirst(ENTITY_HEADER)?.takeUnless { "/periods" in path }
+        val entity = header?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (header != null && entity == null) {
+            exchange.response.statusCode = HttpStatus.BAD_REQUEST
+            return exchange.response.setComplete()
+        }
+
         // Optional evita que "sin tenant" (Mono vacío) dispare switchIfEmpty DESPUÉS de procesar la petición.
         return ReactiveSecurityContextHolder.getContext()
             .map { java.util.Optional.ofNullable(orgOf(it.authentication?.principal)) }
             .defaultIfEmpty(java.util.Optional.empty())
             .flatMap { org ->
-                if (org.isPresent) chain.filter(exchange).contextWrite { it.put(TenantContextHolder.TENANT_ID_KEY, org.get().toString()) }
+                if (org.isPresent) chain.filter(exchange).contextWrite {
+                    val scoped = it.put(TenantContextHolder.TENANT_ID_KEY, org.get().toString())
+                    if (entity == null) scoped else scoped.put(TenantContextHolder.LEGAL_ENTITY_ID_KEY, entity.toString())
+                }
                 else forbidden(exchange)
             }
     }
+
+    private companion object { const val ENTITY_HEADER = "X-Legal-Entity" }
 
     private fun orgOf(principal: Any?): UUID? =
         (principal as? Jwt)?.getClaimAsString("org_id")?.let { runCatching { UUID.fromString(it) }.getOrNull() }
