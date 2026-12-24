@@ -20,12 +20,12 @@ class R2dbcLotAdapter(@Qualifier("writeDatabaseClient") private val db: Database
     private fun Readable.uuid(c: String) = get(c, UUID::class.java)!!
     private fun Readable.dec(c: String) = get(c, BigDecimal::class.java)!!
     private fun Readable.str(c: String) = get(c, String::class.java)!!
-    private fun toLot(r: Readable) = Lot(r.uuid("id"), r.uuid("item_id"), r.str("code"), r.get("expiry", LocalDate::class.java))
+    private fun toLot(r: Readable) = Lot(r.uuid("id"), r.uuid("item_id"), r.str("code"), r.get("expiry", LocalDate::class.java), r.get("blocked", java.lang.Boolean::class.java)!!.booleanValue())
     private fun toBalance(r: Readable) = LotBalance(toLot(r), r.uuid("warehouse_id"), r.dec("quantity"))
-    private val balanceSql = "SELECT l.id, l.item_id, l.code, l.expiry, s.warehouse_id, s.quantity FROM inv_lot_stock s JOIN inv_lots l ON l.id = s.lot_id WHERE s.tenant_id = :t AND s.quantity > 0"
+    private val balanceSql = "SELECT l.id, l.item_id, l.code, l.expiry, l.blocked, s.warehouse_id, s.quantity FROM inv_lot_stock s JOIN inv_lots l ON l.id = s.lot_id WHERE s.tenant_id = :t AND s.quantity > 0"
 
     override suspend fun lockOrCreate(tenantId: UUID, itemId: UUID, code: String, expiry: LocalDate?): Lot =
-        db.sql("INSERT INTO inv_lots (id, tenant_id, item_id, code, expiry) VALUES (:id, :t, :i, :c, :e) ON CONFLICT (tenant_id, item_id, code) DO UPDATE SET code = excluded.code RETURNING id, item_id, code, expiry")
+        db.sql("INSERT INTO inv_lots (id, tenant_id, item_id, code, expiry) VALUES (:id, :t, :i, :c, :e) ON CONFLICT (tenant_id, item_id, code) DO UPDATE SET code = excluded.code RETURNING id, item_id, code, expiry, blocked")
             .bind("id", UUID.randomUUID()).bind("t", tenantId).bind("i", itemId).bind("c", code)
             .let { if (expiry == null) it.bindNull("e", LocalDate::class.java) else it.bind("e", expiry) }.map(::toLot).awaitOneOrNull()!!
 
@@ -60,6 +60,13 @@ class R2dbcLotAdapter(@Qualifier("writeDatabaseClient") private val db: Database
                 LotTrace(r.uuid("id"), r.get("number", java.lang.Long::class.java)!!.toLong(), MovementType.valueOf(r.str("type")), r.get("move_date", LocalDate::class.java)!!,
                     r.get("reference", String::class.java), r.uuid("warehouse_id"), r.dec("quantity"))
             }.flow().toList()
+
+    override suspend fun find(tenantId: UUID, itemId: UUID, code: String): Lot? =
+        db.sql("SELECT * FROM inv_lots WHERE tenant_id = :t AND item_id = :i AND code = :c").bind("t", tenantId).bind("i", itemId).bind("c", code).map(::toLot).awaitOneOrNull()
+
+    override suspend fun setBlocked(tenantId: UUID, lotId: UUID, blocked: Boolean) {
+        db.sql("UPDATE inv_lots SET blocked = :b WHERE tenant_id = :t AND id = :id").bind("b", blocked).bind("t", tenantId).bind("id", lotId).fetch().awaitRowsUpdated()
+    }
 
     override suspend fun setTracking(tenantId: UUID, itemId: UUID, tracking: Tracking) {
         db.sql("UPDATE inv_items SET tracking = :k WHERE tenant_id = :t AND id = :i").bind("k", tracking.name).bind("t", tenantId).bind("i", itemId).fetch().awaitRowsUpdated()

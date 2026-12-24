@@ -38,6 +38,7 @@ class LotTracker(private val repo: LotRepositoryPort) {
         } else requested.map { l ->
             val b = balances.firstOrNull { it.lot.code == l.code.trim() }
             if (b == null || b.quantity < l.quantity) throw GlConflictException("el lote o serie ${l.code.trim()} no tiene esa cantidad en la bodega")
+            if (m.type == MovementType.ISSUE && b.lot.blocked) throw GlConflictException("el lote ${b.lot.code} está bloqueado por calidad")
             if (m.type == MovementType.ISSUE && b.lot.expiry?.isBefore(m.date) == true) throw GlConflictException("el lote ${b.lot.code} está vencido")
             b.lot to l.quantity
         }

@@ -18,6 +18,9 @@ interface LotRepositoryPort {
     suspend fun expiring(tenantId: UUID, until: LocalDate): List<LotBalance>
     suspend fun trace(tenantId: UUID, lotId: UUID): List<LotTrace>
     suspend fun setTracking(tenantId: UUID, itemId: UUID, tracking: Tracking)
+    suspend fun find(tenantId: UUID, itemId: UUID, code: String): Lot?
+    /** Un lote bloqueado no se vende ni consume. */
+    suspend fun setBlocked(tenantId: UUID, lotId: UUID, blocked: Boolean)
 
     /** Sin trazabilidad (pruebas unitarias que no la usan): ningún ítem puede tener lotes. */
     object None : LotRepositoryPort {
@@ -30,5 +33,7 @@ interface LotRepositoryPort {
         override suspend fun expiring(tenantId: UUID, until: LocalDate) = no()
         override suspend fun trace(tenantId: UUID, lotId: UUID) = no()
         override suspend fun setTracking(tenantId: UUID, itemId: UUID, tracking: Tracking) = no()
+        override suspend fun find(tenantId: UUID, itemId: UUID, code: String) = no()
+        override suspend fun setBlocked(tenantId: UUID, lotId: UUID, blocked: Boolean) = no()
     }
 }

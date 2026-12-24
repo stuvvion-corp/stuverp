@@ -670,3 +670,74 @@ CREATE TABLE IF NOT EXISTS prj_time (
 );
 CREATE INDEX IF NOT EXISTS ix_prj_time_day ON prj_time (tenant_id, user_id, work_date);
 CREATE INDEX IF NOT EXISTS ix_prj_time_task ON prj_time (task_id);
+
+-- Mantenimiento.
+CREATE TABLE IF NOT EXISTS mnt_counters (tenant_id UUID PRIMARY KEY, last_number BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS mnt_equipment (
+    id        UUID         PRIMARY KEY,
+    tenant_id UUID         NOT NULL,
+    code      VARCHAR(20)  NOT NULL,
+    name      VARCHAR(200) NOT NULL,
+    location  VARCHAR(150),
+    CONSTRAINT ux_mnt_equipment UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS mnt_plans (
+    id           UUID         PRIMARY KEY,
+    tenant_id    UUID         NOT NULL,
+    equipment_id UUID         NOT NULL REFERENCES mnt_equipment (id),
+    title        VARCHAR(200) NOT NULL,
+    every_days   INT          NOT NULL CHECK (every_days > 0),
+    next_due     DATE         NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mnt_work_orders (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    number       BIGINT        NOT NULL,
+    equipment_id UUID          NOT NULL REFERENCES mnt_equipment (id),
+    plan_id      UUID          REFERENCES mnt_plans (id),
+    type         VARCHAR(10)   NOT NULL CHECK (type IN ('PREVENTIVE','CORRECTIVE')),
+    description  VARCHAR(500)  NOT NULL,
+    due_date     DATE          NOT NULL,
+    status       VARCHAR(10)   NOT NULL CHECK (status IN ('OPEN','DONE','CANCELLED')),
+    done_date    DATE,
+    parts_cost   NUMERIC(18,2) NOT NULL DEFAULT 0,
+    labor_cost   NUMERIC(18,2) NOT NULL DEFAULT 0,
+    notes        VARCHAR(500),
+    CONSTRAINT ux_mnt_order_number UNIQUE (tenant_id, number)
+);
+
+-- Calidad. Un lote con no conformidad queda bloqueado.
+ALTER TABLE inv_lots ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS qa_inspections (
+    id           UUID          PRIMARY KEY,
+    tenant_id    UUID          NOT NULL,
+    item_id      UUID          NOT NULL REFERENCES inv_items (id),
+    lot_id       UUID          REFERENCES inv_lots (id),
+    reference    VARCHAR(100)  NOT NULL,
+    quantity     NUMERIC(18,3) NOT NULL CHECK (quantity > 0),
+    inspected_on DATE          NOT NULL,
+    passed       BOOLEAN       NOT NULL,
+    inspected_by UUID          NOT NULL
+);
+CREATE TABLE IF NOT EXISTS qa_checks (
+    tenant_id     UUID         NOT NULL,
+    inspection_id UUID         NOT NULL REFERENCES qa_inspections (id),
+    line_no       INT          NOT NULL,
+    name          VARCHAR(150) NOT NULL,
+    passed        BOOLEAN      NOT NULL,
+    note          VARCHAR(300),
+    PRIMARY KEY (inspection_id, line_no)
+);
+CREATE TABLE IF NOT EXISTS qa_nonconformities (
+    id                UUID          PRIMARY KEY,
+    tenant_id         UUID          NOT NULL,
+    inspection_id     UUID          NOT NULL REFERENCES qa_inspections (id),
+    item_id           UUID          NOT NULL REFERENCES inv_items (id),
+    lot_id            UUID          REFERENCES inv_lots (id),
+    description       VARCHAR(1000) NOT NULL,
+    status            VARCHAR(6)    NOT NULL CHECK (status IN ('OPEN','CLOSED')),
+    corrective_action VARCHAR(1000),
+    created_by        UUID          NOT NULL,
+    closed_by         UUID,
+    CONSTRAINT ck_qa_closer CHECK (closed_by IS NULL OR closed_by <> created_by)
+);

@@ -190,6 +190,33 @@ class StuverpApplicationTests {
         val phone = id(post("$inv/items", t, """{"sku":"TEL","name":"Telefono","unit":"UN","tracking":"SERIAL"}""", 201))
         fun serialIn(expect: Int, body: String) = post("$inv/receipts", t, """{"itemId":"$phone","warehouseId":"$wh","quantity":1,"unitCost":100,"date":"$today"$body}""", expect)
         serialIn(422, ""); serialIn(201, ""","lots":[{"code":"SN1","quantity":1}]"""); serialIn(409, ""","lots":[{"code":"SN1","quantity":1}]""")
+
+        // Mantenimiento: el plan vencido genera una sola orden y completarla consume el repuesto y reprograma.
+        val mnt = "/api/v1/maintenance"
+        val press = id(post("$mnt/equipment", t, """{"code":"PRENSA","name":"Prensa"}""", 201))
+        post("$mnt/equipment/$press/plans", t, """{"title":"Lubricar","everyDays":30,"firstDue":"$today"}""", 201)
+        val generated = post("$mnt/work-orders/generate?until=$today", t)
+        has(generated, "\"type\":\"PREVENTIVE\"")
+        assertEquals("[]", post("$mnt/work-orders/generate?until=$today", t))
+        val spare = id(post("/api/v1/inventory/items", t, """{"sku":"REP","name":"Repuesto","unit":"UN"}""", 201))
+        post("/api/v1/inventory/receipts", t, """{"itemId":"$spare","warehouseId":"$wh","quantity":2,"unitCost":7,"date":"$today"}""", 201)
+        val work = Regex("\"id\":\"([0-9a-f-]{36})\"").find(generated)!!.groupValues[1]
+        val doneBody = """{"date":"$today","warehouseId":"$wh","parts":[{"itemId":"$spare","quantity":1}],"laborCost":10}"""
+        has(post("$mnt/work-orders/$work/complete", t, doneBody), "\"partsCost\":7.00", "\"status\":\"DONE\"")
+        post("$mnt/work-orders/$work/complete", t, doneBody, 409)
+
+        // Calidad: una inspección fallida bloquea el lote hasta que otra persona cierre la no conformidad.
+        val qa = "/api/v1/quality"
+        val serum = id(post("/api/v1/inventory/items", t, """{"sku":"SUE","name":"Suero","unit":"UN","tracking":"LOT"}""", 201))
+        post("/api/v1/inventory/receipts", t, """{"itemId":"$serum","warehouseId":"$wh","quantity":3,"unitCost":1,"date":"$today","lots":[{"code":"L1","quantity":3}]}""", 201)
+        post("$qa/inspections", t, """{"itemId":"$serum","lotCode":"L1","reference":"R-1","quantity":3,"checks":[{"name":"Sello","passed":false}]}""", 201)
+        val sell = """{"itemId":"$serum","warehouseId":"$wh","quantity":1,"date":"$today"}"""
+        post("/api/v1/inventory/issues", t, sell, 409)
+        val nc = id(get("$qa/nonconformities", t).body())
+        post("$qa/nonconformities/$nc/close", t, """{"correctiveAction":"Reemplazo","releaseLot":true}""", 403)
+        post("$qa/nonconformities/$nc/close", approver, """{"correctiveAction":"Reemplazo","releaseLot":true}""")
+        post("/api/v1/inventory/issues", t, sell, 201)
+        assertEquals("[]", get("$qa/nonconformities", stranger).body())
     }
 
     @Autowired @Qualifier("writeDatabaseClient") lateinit var db: DatabaseClient
