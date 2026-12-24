@@ -21,7 +21,13 @@ interface GlRepositoryPort {
     suspend fun entryBySource(tenantId: UUID, source: String, sourceRef: String): JournalEntry?
     suspend fun entries(tenantId: UUID, from: LocalDate, to: LocalDate, limit: Int, offset: Int): List<JournalEntry>
 
-    /** Totales por cuenta con fecha entre [from] (inclusive, null = desde el inicio) y [to] (inclusive). */
+    /** Serializa, hasta el fin de la transacción, las operaciones que leen saldos y luego asientan (cierre anual). */
+    suspend fun lockTenant(tenantId: UUID)
+
+    /**
+     * Totales por cuenta con fecha entre [from] (inclusive, null = desde el inicio) y [to] (inclusive).
+     * Con [from] son movimientos del período y excluyen los cierres anuales (y sus reversos); sin él, saldos.
+     */
     suspend fun totals(tenantId: UUID, from: LocalDate?, to: LocalDate): List<AccountTotals>
     suspend fun ledger(tenantId: UUID, accountId: UUID, from: LocalDate, to: LocalDate, limit: Int): List<LedgerLine>
 }

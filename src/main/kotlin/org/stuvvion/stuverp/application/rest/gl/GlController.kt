@@ -60,6 +60,9 @@ class GlController(private val gl: GlService) {
     @PutMapping("/periods/{year}/{month}/reopen") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun reopen(@PathVariable year: Int, @PathVariable month: Int) = gl.reopenPeriod(year, month)
 
+    @PostMapping("/years/{year}/close") @ResponseStatus(HttpStatus.CREATED)
+    suspend fun closeYear(@PathVariable year: Int) = gl.closeYear(year)
+
     @GetMapping("/reports/trial-balance")
     suspend fun trialBalance(@RequestParam(required = false) from: LocalDate?, @RequestParam to: LocalDate) =
         gl.trialBalance(from, to).let { mapOf("from" to it.from, "to" to it.to, "rows" to it.rows, "totalDebit" to it.totalDebit, "totalCredit" to it.totalCredit, "balanced" to it.balanced) }
