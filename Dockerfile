@@ -3,7 +3,8 @@
 # =========================
 # 1) BUILD STAGE
 # =========================
-FROM eclipse-temurin:25-jdk AS builder
+# El JAR no depende de la arquitectura: se compila en la máquina que construye (sin emular ARM, que tarda muchísimo).
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk AS builder
 
 WORKDIR /build
 
