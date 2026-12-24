@@ -776,3 +776,10 @@ CREATE TABLE IF NOT EXISTS log_shipment_lines (
     PRIMARY KEY (shipment_id, delivery_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_log_active_delivery ON log_shipment_lines (delivery_id) WHERE active;
+
+-- Datos del ATS por factura de compra (lo que el libro no guarda).
+CREATE TABLE IF NOT EXISTS tax_purchase_ats (
+    bill_id   UUID PRIMARY KEY REFERENCES pur_bills (id),
+    tenant_id UUID NOT NULL,
+    data      TEXT NOT NULL
+);
