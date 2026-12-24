@@ -44,8 +44,9 @@ class InMemoryGl : GlRepositoryPort {
     override suspend fun entryBySource(tenantId: UUID, source: String, sourceRef: String) = entries.firstOrNull { it.tenantId == tenantId && it.source == source && it.sourceRef == sourceRef }
     override suspend fun entries(tenantId: UUID, from: LocalDate, to: LocalDate, limit: Int, offset: Int) =
         entries.filter { it.tenantId == tenantId && it.date in from..to }.sortedWith(compareBy({ it.date }, { it.number })).drop(offset).take(limit)
+    override suspend fun lockTenant(tenantId: UUID) {}
     override suspend fun totals(tenantId: UUID, from: LocalDate?, to: LocalDate) =
-        entries.filter { it.tenantId == tenantId && !it.date.isAfter(to) && (from == null || !it.date.isBefore(from)) }.flatMap { it.lines }.groupBy { it.accountId }
+        entries.filter { it.tenantId == tenantId && !it.date.isAfter(to) && (from == null || (!it.date.isBefore(from) && it.source != "YEARCLOSE" && entries.none { o -> o.id == it.reversalOf && o.source == "YEARCLOSE" })) }.flatMap { it.lines }.groupBy { it.accountId }
             .map { (id, ls) -> AccountTotals(id, ls.fold(BigDecimal.ZERO) { a, l -> a + l.debit }, ls.fold(BigDecimal.ZERO) { a, l -> a + l.credit }) }
     override suspend fun ledger(tenantId: UUID, accountId: UUID, from: LocalDate, to: LocalDate, limit: Int) =
         entries.filter { it.tenantId == tenantId && it.date in from..to }.flatMap { e -> e.lines.filter { it.accountId == accountId }.map { LedgerLine(e.id, e.number, e.date, e.description, it.debit, it.credit) } }
@@ -155,6 +156,26 @@ class GlServiceTest {
         assertEquals(2, repo.entries.size)
         assertThrows(GlConflictException::class.java) { runBlocking { svc.reverse(r.id, d, "x") } }
         assertThrows(GlValidationException::class.java) { runBlocking { svc.reverse(e.id, d.minusDays(1), "x") } }
+        Unit
+    }
+
+    @Test fun `el cierre anual traslada el resultado, conserva el estado del periodo y se puede repetir y revertir`() = runBlocking {
+        seeded()
+        val day = LocalDate.of(2025, 6, 1); val start = LocalDate.of(2025, 1, 1); val end = LocalDate.of(2025, 12, 31)
+        suspend fun add(debit: String, credit: String, v: String) = svc.post(PostEntryCommand(day, "x", listOf(line(debit, debit = v), line(credit, credit = v))))
+        add("1.1.1.02", "4.1", "100"); add("5.1", "1.1.1.02", "30")
+        val close = svc.closeYear(2025)
+        assertEquals(0, svc.balanceSheet(end).currentResult.compareTo(BigDecimal.ZERO))
+        assertEquals(0, svc.balanceSheet(end).equity.compareTo(bd("70"))); assertTrue(svc.balanceSheet(end).balanced)
+        assertEquals(0, svc.incomeStatement(start, end).netIncome.compareTo(bd("70")))
+        assertThrows(GlConflictException::class.java) { runBlocking { svc.closeYear(2025) } }
+        add("1.1.1.02", "4.1", "5"); svc.closeYear(2025)
+        assertEquals(0, svc.balanceSheet(end).equity.compareTo(bd("75")))
+        svc.reverse(close.id, end, "reapertura")
+        assertEquals(0, svc.incomeStatement(start, end).netIncome.compareTo(bd("75")))
+        assertEquals(0, svc.balanceSheet(end).equity.compareTo(bd("5")))
+        assertThrows(GlValidationException::class.java) { runBlocking { svc.closeYear(2026) } }
+        assertThrows(GlValidationException::class.java) { runBlocking { svc.post(PostEntryCommand(day, "x", listOf(line("1.1.1.01", debit = "1"), line("4.1", credit = "1")), "YEARCLOSE")) } }
         Unit
     }
 

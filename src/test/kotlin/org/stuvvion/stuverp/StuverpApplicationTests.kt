@@ -140,6 +140,15 @@ class StuverpApplicationTests {
         assertEquals("[]", get("/api/v1/purchasing/replenishment", t).body())
         has(get("/api/v1/gl/reports/trial-balance?to=$today", t).body(), "\"balanced\":true")
 
+        // Cierre del año anterior: el resultado pasa a patrimonio y el estado de resultados del año no cambia.
+        val last = today.year - 1
+        val codes = tools.jackson.databind.json.JsonMapper.builder().build().readTree(get("/api/v1/gl/accounts", t).body()).values().associate { it.get("code").asString() to it.get("id").asString() }
+        post("/api/v1/gl/entries", t, """{"date":"$last-06-01","description":"Venta","lines":[{"accountId":"${codes["1.1.1.01"]}","debit":50,"credit":0},{"accountId":"${codes["4.1"]}","debit":0,"credit":50}]}""", 201)
+        post("/api/v1/gl/years/$last/close", t, expect = 201)
+        post("/api/v1/gl/years/$last/close", t, expect = 409)
+        has(get("/api/v1/gl/reports/balance-sheet?date=$last-12-31", t).body(), "\"currentResult\":0", "\"balanced\":true")
+        has(get("/api/v1/gl/reports/income-statement?from=$last-01-01&to=$last-12-31", t).body(), "\"netIncome\":50")
+
         // Produce 1 terminado con las 2 unidades que quedan; el costo es material (8.00) + conversión (2.00).
         has(post("/api/v1/intake/bulk/ITEMS", t, "{\"csv\":\"sku,nombre,unidad\\nF1,Terminado,UN\\nA1,Repetido,UN\"}"), "\"imported\":1", "\"alreadyExisting\":1")
         val made = Regex("\"id\":\"([^\"]+)\"[^}]*\"sku\":\"F1\"").find(get("/api/v1/inventory/items", t).body())!!.groupValues[1]

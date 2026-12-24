@@ -1,5 +1,6 @@
 package org.stuvvion.stuverp.infrastructure.persistence.gl
 
+import kotlinx.coroutines.reactor.awaitSingle
 import io.r2dbc.spi.Readable
 import kotlinx.coroutines.flow.toList
 import org.springframework.beans.factory.annotation.Qualifier
@@ -103,10 +104,16 @@ class R2dbcGlAdapter(@Qualifier("writeDatabaseClient") private val db: DatabaseC
                   ORDER BY entry_date, number LIMIT :l OFFSET :o""").bind("t", tenantId).bind("f", from).bind("to", to).bind("l", limit).bind("o", offset)
             .map { r -> header(r, tenantId) }.flow().toList().map { it.copy(lines = lines(tenantId, it.id)) }
 
+    override suspend fun lockTenant(tenantId: UUID) {
+        db.sql("SELECT pg_advisory_xact_lock(hashtext(:k))").bind("k", "gl-close:$tenantId").fetch().rowsUpdated().awaitSingle()
+    }
+
     override suspend fun totals(tenantId: UUID, from: LocalDate?, to: LocalDate): List<AccountTotals> {
         val q = db.sql("""SELECT l.account_id, SUM(l.debit) AS d, SUM(l.credit) AS c FROM gl_journal_lines l
                           JOIN gl_journal_entries e ON e.id = l.entry_id
                           WHERE l.tenant_id = :t AND e.tenant_id = :t AND e.entry_date <= :to AND (CAST(:f AS DATE) IS NULL OR e.entry_date >= CAST(:f AS DATE))
+                          AND (CAST(:f AS DATE) IS NULL OR (e.source <> 'YEARCLOSE' AND NOT EXISTS
+                               (SELECT 1 FROM gl_journal_entries o WHERE o.id = e.reversal_of AND o.source = 'YEARCLOSE')))
                           GROUP BY l.account_id""").bind("t", tenantId).bind("to", to)
             .let { if (from == null) it.bindNull("f", LocalDate::class.java) else it.bind("f", from) }
         return q.map { r -> AccountTotals(r.uuid("account_id"), r.dec("d"), r.dec("c")) }.flow().toList()
