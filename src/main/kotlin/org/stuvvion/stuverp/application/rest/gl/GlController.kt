@@ -88,7 +88,7 @@ class GlExceptionHandler {
     }
     @ExceptionHandler(DataIntegrityViolationException::class)
     fun integrity(ex: DataIntegrityViolationException): ResponseEntity<Map<String, String>> {
-        // Las reglas de entidad legal (entity.sql) se reportan como validación, con su propio mensaje.
+        // Las reglas de entidad legal (db/security) se reportan como validación, con su propio mensaje.
         val entity = ex.mostSpecificCause.message?.takeIf { "entidad legal" in it }
         return if (entity != null) body(HttpStatus.UNPROCESSABLE_CONTENT, entity)
         else body(HttpStatus.CONFLICT, "Conflicto de integridad: el registro ya existe o viola una restricción")

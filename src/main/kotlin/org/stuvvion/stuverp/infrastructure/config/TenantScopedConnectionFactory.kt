@@ -9,7 +9,7 @@ import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 
 /**
- * Activa la seguridad por fila (rls.sql): al entregar cada conexión fija el rol y la organización de la petición.
+ * Activa la seguridad por fila (db/security): al entregar cada conexión fija el rol y la organización de la petición.
  * Se fija SIEMPRE, también sin organización, para que una conexión reutilizada del pool nunca herede la anterior.
  */
 class TenantScopedConnectionFactory(private val delegate: ConnectionFactory) : ConnectionFactory {

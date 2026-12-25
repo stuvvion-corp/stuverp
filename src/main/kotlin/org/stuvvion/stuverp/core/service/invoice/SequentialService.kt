@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service
 /**
  * Numeración COMERCIAL interna (no fiscal: el número fiscal lo asigna Facturación). Antes: `count(*)+1` (carrera + huecos).
  * Ahora: contador atómico por BD de tenant (INSERT … ON CONFLICT DO UPDATE … RETURNING), sin duplicados bajo concurrencia.
- * Requiere la tabla `invoice_sequence` (ver schema.sql). Un hueco por rollback es posible y aceptable en numeración comercial.
+ * Requiere la tabla `invoice_sequence` (ver db/migration). Un hueco por rollback es posible y aceptable en numeración comercial.
  */
 @Service
 class SequentialService(

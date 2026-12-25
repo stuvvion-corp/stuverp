@@ -107,7 +107,6 @@ services:
       - "127.0.0.1:${POSTGRES_PORT_PRIMARY}:5432"
     volumes:
       - postgres_primary_data:/var/lib/postgresql/data
-      - ./src/main/resources/schema.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ./docker/postgres/primary.conf:/etc/postgresql/postgresql.conf:ro
       - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     command: >

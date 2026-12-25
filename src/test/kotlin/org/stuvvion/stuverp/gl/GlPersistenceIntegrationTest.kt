@@ -56,7 +56,7 @@ class GlPersistenceIntegrationTest {
     fun setUp() {
         cf = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(postgres.host).port(postgres.firstMappedPort)
             .database(postgres.databaseName).username(postgres.username).password(postgres.password).build())
-        val populator = ResourceDatabasePopulator(ClassPathResource("schema.sql"), ClassPathResource("hr-schema.sql"), ClassPathResource("gl-schema.sql"))
+        val populator = ResourceDatabasePopulator(ClassPathResource("db/migration/V1__core.sql"), ClassPathResource("db/migration/V2__hr.sql"), ClassPathResource("db/migration/V3__erp.sql"))
         populator.populate(cf).block(); populator.populate(cf).block() // idempotente: el arranque lo aplica siempre
         db = DatabaseClient.create(cf)
         repo = R2dbcGlAdapter(db)

@@ -46,6 +46,9 @@ dependencies {
     implementation("net.ttddyy.observation:datasource-micrometer-opentelemetry")
     implementation("net.ttddyy.observation:datasource-micrometer-spring-boot")
     implementation("io.r2dbc:r2dbc-pool")
+    // Migraciones versionadas al arrancar (usa el controlador JDBC, ya presente en runtime).
+    implementation("org.flywaydb:flyway-core")
+    runtimeOnly("org.flywaydb:flyway-database-postgresql")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation(platform("org.springframework.ai:spring-ai-bom:${property("springAiVersion")}"))
