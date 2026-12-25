@@ -134,13 +134,16 @@ data class CollectRequest(@field:NotNull @field:Digits(integer = 12, fraction = 
     @field:Pattern(regexp = "^[0-9.]{1,20}$") val bankAccountCode: String? = null, @field:Size(max = 100) val reference: String? = null)
 
 @RestController @RequestMapping("/api/v1/receivables")
-class ReceivablesController(private val svc: org.stuvvion.stuverp.core.service.receivables.ReceivablesService) {
+class ReceivablesController(private val svc: org.stuvvion.stuverp.core.service.receivables.ReceivablesService, private val einvoicing: org.stuvvion.stuverp.core.service.intake.EinvoicingSyncService) {
     @PostMapping("/customers") @ResponseStatus(HttpStatus.CREATED)
     suspend fun customer(@Valid @RequestBody r: CustomerRequest) = svc.createCustomer(r.idType, r.identification, r.name, r.email, r.creditDays, r.creditLimit)
     @GetMapping("/customers") suspend fun customers() = svc.customers()
     @PostMapping("/invoices") @ResponseStatus(HttpStatus.CREATED)
     suspend fun invoice(@Valid @RequestBody r: SalesInvoiceRequest) = svc.registerInvoice(r.customerId, r.number, r.issueDate, r.subtotal, r.tax, r.source, r.sourceRef, r.revenueAccountCode ?: "4.1")
-    @GetMapping("/invoices") suspend fun invoices(@RequestParam(required = false) customerId: UUID?, @RequestParam(defaultValue = "false") openOnly: Boolean) = svc.invoices(customerId, openOnly)
+    @GetMapping("/invoices") suspend fun invoices(@RequestParam(required = false) customerId: UUID?, @RequestParam(defaultValue = "false") openOnly: Boolean): Any {
+        einvoicing.refreshIfStale()
+        return svc.invoices(customerId, openOnly)
+    }
     @PostMapping("/invoices/{id}/receipts") @ResponseStatus(HttpStatus.CREATED)
     suspend fun collect(@PathVariable id: UUID, @Valid @RequestBody r: CollectRequest) = svc.collect(id, r.amount, r.date, r.bankAccountCode ?: "1.1.1.02", r.reference)
     @GetMapping("/aging") suspend fun aging(@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) asOf: LocalDate) = svc.aging(asOf)
@@ -218,6 +221,18 @@ data class SalesIntakeImportRequest(@field:NotBlank @field:Size(max = 2_000_000)
 class SalesIntakeController(private val svc: org.stuvvion.stuverp.core.service.intake.SalesIntakeService) {
     @PostMapping("/preview") suspend fun preview(@Valid @RequestBody r: IntakeXmlRequest) = svc.preview(r.xml)
     @PostMapping("/import") suspend fun import(@Valid @RequestBody r: SalesIntakeImportRequest) = svc.importInvoice(r.xml, r.revenueAccountCode)
+}
+
+data class EinvoicingConnectRequest(@field:NotBlank @field:Size(max = 200) val apiKey: String,
+    @field:org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) val from: LocalDate? = null)
+
+/** Conexión con STUVVION Facturación para que las facturas pasen solas a cuentas por cobrar. */
+@RestController @RequestMapping("/api/v1/intake/einvoicing")
+class EinvoicingLinkController(private val svc: org.stuvvion.stuverp.core.service.intake.EinvoicingSyncService) {
+    @GetMapping suspend fun status() = svc.status()
+    @PutMapping suspend fun connect(@Valid @RequestBody r: EinvoicingConnectRequest) = svc.connect(r.apiKey, r.from)
+    @DeleteMapping @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun disconnect() = svc.disconnect()
+    @PostMapping("/sync") suspend fun sync() = svc.sync()
 }
 
 // ---------------- Bandeja única de documentos ----------------
